@@ -2,7 +2,6 @@ name: Windows checks
 on:
   push:
     branches: [main]
-    tags: [v4.7.1-ar.1]
   pull_request:
 permissions:
   contents: read
@@ -48,23 +47,3 @@ jobs:
           name: Arabic-interface
           path: ${{ runner.temp }}/xwormkiller-ar.png
           if-no-files-found: error
-  release:
-    if: github.event_name == 'push' && github.repository == 'duskvein1/XwormKiller' && github.ref == 'refs/tags/v4.7.1-ar.1'
-    needs: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: XwormKiller-win-x64
-          path: files
-      - name: Publish verified Arabic edition
-        working-directory: files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          sha256sum --check SHA256SUMS.txt
-          gh release create v4.7.1-ar.1 XwormKiller.exe SHA256SUMS.txt --verify-tag --repo duskvein1/XwormKiller --latest --title "XwormKiller 4.7.1 · Po7" --notes "حقوق تعديلات النسخة العربية © 2026 Po7. يظهر اسم Po7 في الواجهة وخصائص ملف Windows. التراخيص متاحة من نافذة المساعدة. Self-contained Windows x64 executable, with SHA-256 checksum."
