@@ -33,7 +33,7 @@ The port view shows local TCP listeners matching the monitored list. Legitimate 
 
 ## Background operation
 
-The tray menu contains the real-time guard, scan schedule and trusted-path settings. Automatic quarantine for the real-time guard is opt-in on a fresh install. To use the optional Windows service or elevated sign-in task, place the executable in its own directory under **Program Files**, retain the default Windows permissions and launch it from there. Use the reports button to open the logs directory.
+The tray menu contains the real-time guard, scan schedule and trusted-path settings. Automatic remediation for the real-time guard is opt-in on a fresh install. Enabling it allows quarantine or permanent deletion based on severity. To use the optional Windows service or elevated sign-in task, place the executable in its own directory under **Program Files**, retain the default Windows permissions and launch it from there. Use the reports button to open the logs directory.
 
 ## Build and check
 

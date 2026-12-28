@@ -13,7 +13,7 @@ internal static class Checks
     }
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         string root = Directory.CreateTempSubdirectory("xwk-checks-").FullName;
         try
@@ -40,6 +40,23 @@ internal static class Checks
             using var maintenance = new MaintenanceForm();
             Check(help.RightToLeftLayout && maintenance.RightToLeftLayout &&
                 help.Text.Contains("المساعدة") && maintenance.Text.Contains("الصيانة"), "Arabic right-to-left dialogs initialize");
+            if (args.Length == 1)
+            {
+                new GuardSettings { Realtime = false, AutoQuarantine = false, ScanOnStart = false, TrayHintShown = true }.Save();
+                var output = Console.Out;
+                var errors = Console.Error;
+                try
+                {
+                    using var window = new KillerForm(false);
+                    window.Show();
+                    Application.DoEvents();
+                    using var screenshot = new System.Drawing.Bitmap(window.ClientSize.Width, window.ClientSize.Height);
+                    var surface = window.Controls[0];
+                    surface.DrawToBitmap(screenshot, new System.Drawing.Rectangle(System.Drawing.Point.Empty, surface.Size));
+                    screenshot.Save(args[0], System.Drawing.Imaging.ImageFormat.Png);
+                }
+                finally { Console.SetOut(output); Console.SetError(errors); }
+            }
         }
         finally { GuardSettings.DataOverride = null; Directory.Delete(root, true); }
     }

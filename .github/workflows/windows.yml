@@ -11,14 +11,22 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Unpack the source archive for the triggering commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP xwk-source.zip
+          $source = Join-Path $env:RUNNER_TEMP xwk-source
+          Invoke-WebRequest "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/zipball/$env:GITHUB_SHA" -Headers @{Authorization = "Bearer $env:GH_TOKEN"} -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $source
+          $root = Get-ChildItem -LiteralPath $source -Directory -Force | Select-Object -First 1
+          Get-ChildItem -LiteralPath $root.FullName -Force | Copy-Item -Destination $env:GITHUB_WORKSPACE -Recurse
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
       - name: Run checks on temporary fixtures
-        run: dotnet run --project tests/Checks/Checks.csproj -c Release
+        run: dotnet run --project tests/Checks/Checks.csproj -c Release -- "$env:RUNNER_TEMP/xwormkiller-ar.png"
       - name: Publish Windows x64
         run: dotnet publish XwormKiller.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o dist
       - name: Record checksum
@@ -32,4 +40,9 @@ jobs:
           path: |
             dist/XwormKiller.exe
             dist/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arabic-interface
+          path: ${{ runner.temp }}/xwormkiller-ar.png
           if-no-files-found: error
