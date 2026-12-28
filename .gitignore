@@ -1,0 +1,30 @@
+# Build
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+
+# Logs, отчёты, карантин — не коммитим
+logs/
+quarantine/
+*.log
+
+# Готовый бинарник и архивы — только в Releases
+XwormKiller.exe
+*.rar
+*.7z
+
+# Сертификаты и ключи
+*.pfx
+*.p12
+*.snk
+!signing/XwormKiller.cer
+
+# ОС
+Thumbs.db
+desktop.ini
+.DS_Store
+
+dist/

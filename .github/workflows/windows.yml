@@ -1,0 +1,35 @@
+name: Windows checks
+on:
+  push:
+    branches: [main]
+    tags: [v4.7.0-ar.1]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Run checks on temporary fixtures
+        run: dotnet run --project tests/Checks/Checks.csproj -c Release
+      - name: Publish Windows x64
+        run: dotnet publish XwormKiller.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o dist
+      - name: Record checksum
+        shell: pwsh
+        run: |
+          $digest = (Get-FileHash dist/XwormKiller.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$digest  XwormKiller.exe" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XwormKiller-win-x64
+          path: |
+            dist/XwormKiller.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

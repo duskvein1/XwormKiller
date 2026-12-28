@@ -1,0 +1,16 @@
+name: بلاغ عن مشكلة أو إنذار خاطئ · Report a problem
+description: وصف سلوك يمكن التحقق منه · Describe a reproducible issue or false positive
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: إصدار الأداة ونسخة Windows · App and Windows versions
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: الخطوات والنتيجة · Steps and result
+      description: اذكر نوع الفحص والسبب المعروض واحذف أي بيانات شخصية. Please redact usernames and private paths. Do not attach executables.
+    validations:
+      required: true
