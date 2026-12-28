@@ -4,6 +4,10 @@ XwormKiller is an Arabic-language desktop scanner for XWorm and other remote acc
 
 **[Download for Windows x64](https://github.com/duskvein1/XwormKiller/releases/latest)** · **[الدليل العربي](README.md)** · **[Report a problem or false positive](https://github.com/duskvein1/XwormKiller/issues/new/choose)**
 
+![XwormKiller — Windows x64](docs/xwormkiller-ar.png)
+
+The Windows interface showing a pending decision. The test assigned a score to a harmless fixture to illustrate the review process.
+
 ## First scan
 
 1. Download **XwormKiller.exe** and **SHA256SUMS.txt** from the release. Run the following PowerShell command and compare the hash with the published value.

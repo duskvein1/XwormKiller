@@ -6,6 +6,10 @@
 
 **[تنزيل إصدار Windows x64](https://github.com/duskvein1/XwormKiller/releases/latest)** · **[English guide](README.en.md)** · **[الإبلاغ عن مشكلة أو إنذار خاطئ](https://github.com/duskvein1/XwormKiller/issues/new/choose)**
 
+![XwormKiller — Windows x64](docs/xwormkiller-ar.png)
+
+واجهة الفحص على Windows. النتيجة المعروضة أدخلها اختبار آلي باستخدام ملف تجريبي سليم لعرض حالة «بانتظار قرار».
+
 ## أول فحص
 
 1. نزّل ملف **XwormKiller.exe** وملف **SHA256SUMS.txt** من صفحة الإصدار. للتحقق من التنزيل، نفّذ الأمر التالي في PowerShell وقارن الناتج بالقيمة المنشورة.
