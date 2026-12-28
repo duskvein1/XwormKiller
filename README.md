@@ -61,6 +61,6 @@ dotnet publish XwormKiller.csproj -c Release -r win-x64 --self-contained true -p
 
 ## المصدر والحقوق
 
-تعتمد هذه النسخة على مشروع Manyl123، وتضم وظائف مستمدة من مشروع slenderhold / XeoTeam. يتولى duskvein1 نشر النسخة العربية. عند مشاركة المشروع استخدم رابط الإصدار ليصل القارئ إلى ملف التشغيل وبصمته وملاحظات التغيير معًا. [المصدر الأساسي](https://github.com/Manyl123/XwormKiller/tree/aa0f56d431ef3a83befaefefa6eaf4cb643308d2) · [مرجع الميزات الإضافية](https://github.com/slenderhold/XwormKiller/tree/63a822a9ca0f4841bfdc6bd360d5578e561a303e) · [تراخيص المصدر](licenses/) · [ترخيص المستودع](LICENSE)
+تعتمد هذه النسخة على مشروع Manyl123، وتضم وظائف مستمدة من مشروع slenderhold / XeoTeam. حقوق تعديلات النسخة العربية © 2026 Po7. ستجد نصوص التراخيص داخل التطبيق من «المساعدة» ثم «التراخيص». عند مشاركة المشروع استخدم رابط الإصدار ليصل القارئ إلى ملف التشغيل وبصمته وملاحظات التغيير معًا. [المصدر الأساسي](https://github.com/Manyl123/XwormKiller/tree/aa0f56d431ef3a83befaefefa6eaf4cb643308d2) · [مرجع الميزات الإضافية](https://github.com/slenderhold/XwormKiller/tree/63a822a9ca0f4841bfdc6bd360d5578e561a303e) · [تراخيص المصدر](licenses/) · [ترخيص المستودع](LICENSE)
 
 </div>

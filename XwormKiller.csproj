@@ -9,9 +9,12 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>4.7.0</Version>
-    <AssemblyVersion>4.7.0.0</AssemblyVersion>
-    <FileVersion>4.7.0.0</FileVersion>
+    <Version>4.7.1</Version>
+    <AssemblyVersion>4.7.1.0</AssemblyVersion>
+    <FileVersion>4.7.1.0</FileVersion>
+    <Authors>Po7</Authors>
+    <Company>Po7</Company>
+    <Copyright>Copyright © 2026 Po7 (Arabic edition contributions)</Copyright>
     <Product>XwormKiller</Product>
     <AssemblyTitle>XwormKiller</AssemblyTitle>
     <ApplicationIcon>app.ico</ApplicationIcon>
@@ -29,6 +32,9 @@
   <ItemGroup>
     <!-- Иконка окна и трея грузится из ресурса, чтобы работала и при
          запуске через "dotnet XwormKiller.dll". -->
+    <EmbeddedResource Include="LICENSE" LogicalName="Notices.Edition" />
+    <EmbeddedResource Include="licenses/Manyl123-MIT.txt" LogicalName="Notices.Base" />
+    <EmbeddedResource Include="licenses/slenderhold-Boost.txt" LogicalName="Notices.Additions" />
     <EmbeddedResource Include="app.ico" LogicalName="XwormKiller.app.ico" />
   </ItemGroup>
 </Project>

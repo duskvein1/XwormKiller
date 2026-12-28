@@ -44,6 +44,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Management;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -141,7 +142,9 @@ namespace WormKiller
         const uint PROCESS_SUSPEND_RESUME = 0x0800;
 
         static int currentPid = 0;
-        internal const string AppVersion = "4.7.0";
+        internal const string AppVersion = "4.7.1";
+        internal static readonly string EditionPublisher =
+            typeof(Program).Assembly.GetCustomAttribute<AssemblyCompanyAttribute>().Company;
         static ScanMode mode = ScanMode.Safe;
         static readonly List<Finding> allFindings = new List<Finding>();
         static readonly object findingsLock = new object();
@@ -6914,7 +6917,7 @@ namespace WormKiller
             header.Controls.Add(subtitle);
 
             byLabel.AutoSize = true;
-            byLabel.Text = "النسخة العربية";
+            byLabel.Text = "النسخة العربية · " + Program.EditionPublisher;
             byLabel.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
             byLabel.ForeColor = Color.FromArgb(125, 211, 252);
             byLabel.BackColor = Color.Transparent;
@@ -7053,7 +7056,7 @@ namespace WormKiller
             var by = new Label
             {
                 AutoSize = true,
-                Text = "تطوير Manyl123 · XwormKiller " + Program.AppVersion,
+                Text = "حقوق النسخة العربية © " + Program.EditionPublisher,
                 ForeColor = Color.FromArgb(100, 130, 160),
                 BackColor = Color.Transparent,
                 Font = Theme.Ui(8.5f)
@@ -9208,7 +9211,7 @@ namespace WormKiller
                 "راجع تفاصيل النتيجة وأسبابها قبل اتخاذ إجراء. يتيح الحجر استعادة الملف من نافذة الحجر. قد تؤدي المعالجة التلقائية إلى حذف ملفات أو إيقاف خدمات." + Environment.NewLine + Environment.NewLine +
                 "من أيقونة منطقة الإعلام يمكنك ضبط الحماية الفورية والفحص الدوري وقائمة الملفات الموثوقة. افتح التقارير لقراءة النتائج التفصيلية." + Environment.NewLine + Environment.NewLine +
                 "في أدوات الصيانة يمكنك مراجعة ملفات التنظيف، وفتح سلة المحذوفات، وإدارة حظر منافذ TCP محليًا. التنظيف مستقل عن الفحص." + Environment.NewLine + Environment.NewLine +
-                "الأصل: Manyl123. مرجع ميزات الحماية الإضافية: slenderhold / XeoTeam. النسخة العربية: duskvein1.";
+                "حقوق تعديلات النسخة العربية © 2026 " + Program.EditionPublisher;
             
             var pad = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 20, 20, 12), BackColor = Theme.Bg };
             pad.Controls.Add(text);
@@ -9228,6 +9231,28 @@ namespace WormKiller
                 Width = 130,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
+            var notices = new Button
+            {
+                Text = "التراخيص", AutoSize = true, FlatStyle = FlatStyle.Flat,
+                BackColor = Theme.Panel, ForeColor = Theme.Text, Location = new Point(20, 12)
+            };
+            notices.Click += (_, _) =>
+            {
+                using var dialog = new Form { Text = "تراخيص البرنامج", StartPosition = FormStartPosition.CenterParent,
+                    ClientSize = new Size(650, 440), RightToLeft = RightToLeft.Yes };
+                var terms = new RichTextBox { ReadOnly = true, Dock = DockStyle.Fill, DetectUrls = false,
+                    BackColor = Theme.Panel, ForeColor = Theme.Text, RightToLeft = RightToLeft.No };
+                var sections = new List<string>();
+                foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions" })
+                {
+                    using var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream(resource));
+                    sections.Add(reader.ReadToEnd().TrimEnd());
+                }
+                terms.Text = string.Join(Environment.NewLine + Environment.NewLine, sections);
+                dialog.Controls.Add(terms);
+                dialog.ShowDialog(this);
+            };
+            bottom.Controls.Add(notices);
             ok.Location = new Point(bottom.Width - 150, 10);
             ok.Click += (s, e) => Close();
             bottom.Resize += (s, e) => ok.Left = bottom.Width - 150;

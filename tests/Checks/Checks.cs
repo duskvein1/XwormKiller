@@ -36,6 +36,12 @@ internal static class Checks
                   !File.Exists(candidate) && File.Exists(other), "Only the newly previewed fixture is deleted");
             Check(!Program.IsOwnAppFile(Path.Combine(root, "XwormKiller.exe")), "A matching filename alone grants no exemption");
             Check(!Program.EnumerateFilesSafe(root, 8, () => true).Any(), "An expired sweep stops before enumeration");
+            Check(Program.EditionPublisher == "Po7", "The Arabic edition displays its compiled publisher");
+            foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions" })
+            {
+                using var notice = typeof(Program).Assembly.GetManifestResourceStream(resource);
+                Check(notice != null && notice.Length > 0, "Bundled licensing notice: " + resource);
+            }
             using var help = new HelpDialog();
             using var maintenance = new MaintenanceForm();
             Check(help.RightToLeftLayout && maintenance.RightToLeftLayout &&
