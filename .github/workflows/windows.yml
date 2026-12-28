@@ -46,3 +46,25 @@ jobs:
           name: Arabic-interface
           path: ${{ runner.temp }}/xwormkiller-ar.png
           if-no-files-found: error
+  attach-ar-release:
+    name: Attach verified files to the Arabic release draft
+    needs: check
+    if: github.event_name == 'push' && github.repository == 'duskvein1/XwormKiller' && github.ref == 'refs/tags/v4.7.0-ar.1'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: XwormKiller-win-x64
+          path: release-files
+      - name: Verify and attach EXE and checksum
+        working-directory: release-files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/duskvein1/XwormKiller/releases/500477190 --jq '[.draft,.tag_name] | @tsv')" = $'true\tv4.7.0-ar.1'
+          sha256sum -c SHA256SUMS.txt
+          gh release upload v4.7.0-ar.1 XwormKiller.exe SHA256SUMS.txt --repo duskvein1/XwormKiller
