@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="138" height="48" viewBox="0 0 138 48" role="img" aria-label="SHA256SUMS.txt">
+  <rect x=".5" y=".5" width="137" height="47" rx="11" fill="#0e2037" stroke="#426680"/>
+  <path d="M28 13 37 17V23Q37 30 28 35Q19 30 19 23V17Z M24.5 23.5l2.6 2.7 5.1-5.5" stroke="#5cede4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="85" y="30" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="bold" fill="#f3faff">SHA-256</text>
+</svg>
