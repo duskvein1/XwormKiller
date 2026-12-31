@@ -13,7 +13,7 @@ namespace WormKiller
     {
         internal static string DataDir { get; private set; }
 
-        internal static void Run(ManualResetEvent stopRequested)
+        internal static void Run(ManualResetEvent stopRequested, ManualResetEvent ready = null)
         {
             DataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -65,6 +65,12 @@ namespace WormKiller
             };
             scanner.Start();
 
+            using var expiry = new Timer(_ =>
+            {
+                try { Firewall.Expire(); }
+                catch (Exception e) { LogCrash(e); }
+            }, null, TimeSpan.Zero, TimeSpan.FromMinutes(1));
+            ready?.Set();
             stopRequested.WaitOne();
 
             try { if (heartbeat != null) heartbeat.Dispose(); } catch { }

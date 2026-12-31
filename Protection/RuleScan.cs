@@ -8,6 +8,7 @@ namespace WormKiller;
 partial class Program
 {
     static bool scanIncomplete;
+    static IntelStore scanIntel;
     static RuleEngine scanRules;
     static int ruleFiles, ruleErrors, ruleSkipped;
 
@@ -28,15 +29,18 @@ partial class Program
                 return;
             }
 
-            var matches = engine.Scan(file);
+            var matches = scanIntel.Enabled("YARA-X") ? engine.Scan(file).Select(x => "YARA • " + RuleEngine.Explain(x)).ToList() : new();
+            var hash = Sha256OfFile(file);
+            if (hash.Length != 64) throw new IOException("تعذرت قراءة البصمة");
+            matches.AddRange(scanIntel.Match(IntelStore.Parse(hash)).Where(x => x != "NSRL"));
             Interlocked.Increment(ref ruleFiles);
-            if (matches.Length == 0) return;
+            if (matches.Count == 0) return;
             // Never pass these matches into automatic remediation.
             AddFinding(new Finding
             {
                 Kind = FindingKind.RuleMatch, Target = file, FilePath = file,
                 Score = 60, ActionNote = "للمراجعة فقط",
-                Reasons = matches.Take(12).Select(x => "طابقت محتويات الملف قاعدة YARA • " + x).ToList()
+                Reasons = matches.Take(12).Select(x => "تطابق محلي للملف • " + x).ToList()
             });
         }
         catch (Exception e)

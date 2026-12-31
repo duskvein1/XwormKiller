@@ -4,12 +4,22 @@
     <TargetFramework>net8.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Protection/AuditPeer.cs" />
+    <Compile Include="../../Protection/IntelStore.cs" />
+    <Compile Include="../../Protection/FeedClient.cs" />
+    <Compile Include="../../Protection/DomainFirewall.cs" />
+    <Compile Include="../../Protection/ScanJournal.cs" />
+    <Compile Include="../../Protection/ContentReview.cs" />
+    <Compile Include="../../Protection/ScheduleClock.cs" />
     <Compile Include="../../Protection/Detection.cs" />
     <Compile Include="../../Protection/RuleEngine.cs" />
     <Compile Include="../../Protection/Firewall.cs" />
     <Compile Include="../../Protection/TcpTable.cs" />
     <Compile Include="../../Protection/Reputation.cs" />
     <Compile Include="../../Protection/ProtectionHistory.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
     <PackageReference Include="YaraXSharp" Version="1.1.1.190" />
   </ItemGroup>
 </Project>

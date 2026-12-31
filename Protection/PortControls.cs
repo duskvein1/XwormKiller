@@ -33,10 +33,14 @@ internal static class ControlsFactory
 
 internal sealed class PortControls : FlowLayoutPanel
 {
-    readonly ComboBox port = new() { Width = 91, MaxLength = 20, RightToLeft = RightToLeft.No };
+    readonly ComboBox port = new() { Width = 127, MaxLength = 20, RightToLeft = RightToLeft.No };
     readonly ComboBox protocol = new() { Width = 80 };
     readonly ComboBox direction = new() { Width = 145 };
     internal event Action Changed;
+    internal ComboBox Duration { get; } = new() { Width = 110, DropDownStyle = ComboBoxStyle.DropDownList,
+        BackColor = Theme.Panel, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat, Margin = new Padding(3, 8, 3, 3) };
+    internal long Expiry => Duration.SelectedIndex <= 0 ? 0 : DateTimeOffset.UtcNow.AddMinutes(
+        new[] { 0, 15, 60, 1440 }[Duration.SelectedIndex]).ToUnixTimeSeconds();
 
     internal PortControls()
     {
@@ -55,9 +59,11 @@ internal sealed class PortControls : FlowLayoutPanel
             .Distinct().OrderBy(p => p).Select(p => p.ToString()).Cast<object>().ToArray());
         protocol.Items.AddRange(new object[] { "TCP", "UDP" });
         direction.Items.AddRange(new object[] { "وارد محلي", "صادر إلى الوجهة", "الاتجاهان" });
+        Duration.Items.AddRange(new object[] { "دائم", "15 دقيقة", "ساعة", "يوم" });
+        Duration.SelectedIndex = 0;
         protocol.SelectedIndex = 0;
         direction.SelectedIndex = 2;
-        Controls.AddRange(new Control[] { ControlsFactory.Note("المنفذ"), port, protocol, direction,
+        Controls.AddRange(new Control[] { ControlsFactory.Note("منفذ أو نطاق"), port, protocol, direction, Duration,
             ControlsFactory.Button("حظر المنفذ…", () => Change(true), true),
             ControlsFactory.Button("إلغاء الحظر…", () => Change(false)) });
     }
@@ -71,21 +77,27 @@ internal sealed class PortControls : FlowLayoutPanel
 
     void Change(bool add)
     {
-        if (!BlockRule.TryPort(port.Text, out int value))
+        if (!BlockRule.TryRange(port.Text, out int value, out int last))
         {
-            MessageBox.Show(this, "أدخل رقم منفذ بين 1 و65535.", "XwormKiller");
+            MessageBox.Show(this, "أدخل منفذًا أو نطاقًا تصاعديًا من 1 إلى 65535 مثل 8000-8010.", "XwormKiller");
             return;
         }
         string action = add ? "حظر" : "إلغاء حظر";
-        string text = $"{action} المنفذ {value} • {protocol.Text} • {direction.Text}؟\n" +
+        string text = $"{action} المنافذ {port.Text} • {protocol.Text} • {direction.Text} • {(add ? Duration.Text : "كل المدد")}؟\n" +
             "تنطبق القواعد على جميع البرامج. الوارد يطابق المنفذ المحلي والصادر يطابق منفذ الوجهة. قد تتأثر خدمات سليمة.";
         if (!ControlsFactory.Confirm(this, text)) return;
         try
         {
-            Firewall.Change(BlockRule.ForPort(value, protocol.SelectedIndex == 0 ? 6 : 17,
-                (Direction)(direction.SelectedIndex + 1)), add);
+            int type = protocol.SelectedIndex == 0 ? 6 : 17;
+            var side = (Direction)(direction.SelectedIndex + 1);
+            long until = Expiry;
+            var plan = add ? BlockRule.ForPort(value, type, side, last).Select(r => r.Timed(until)).ToArray() :
+                Firewall.ListOwned().Where(r => r.Protocol == type && r.Port == value &&
+                    Math.Max(r.Port, r.LastPort) == last && side.HasFlag(r.Direction)).ToArray();
+            if (plan.Length == 0) throw new InvalidOperationException("لا توجد قاعدة مطابقة.");
+            Firewall.Change(plan, add);
             Changed?.Invoke();
-            MessageBox.Show(this, $"اكتمل ضبط قواعد الأداة للمنفذ {value}.", "جدار حماية Windows");
+            MessageBox.Show(this, $"اكتمل ضبط قواعد الأداة للمنافذ {port.Text}.", "جدار حماية Windows");
         }
         catch (Exception e) { MessageBox.Show(this, e.Message, "تعذّر ضبط القواعد • راجع جدار الحماية"); }
     }

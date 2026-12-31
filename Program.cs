@@ -146,7 +146,7 @@ namespace WormKiller
         const uint PROCESS_SUSPEND_RESUME = 0x0800;
 
         static int currentPid = 0;
-        internal const string AppVersion = "4.8.0";
+        internal const string AppVersion = "5.0.0";
         internal static readonly string EditionPublisher =
             typeof(Program).Assembly.GetCustomAttribute<AssemblyCompanyAttribute>().Company;
         static ScanMode mode = ScanMode.Safe;
@@ -949,7 +949,7 @@ namespace WormKiller
         {
             try
             {
-                var psi = new ProcessStartInfo("schtasks.exe", $"/delete /tn \"{taskName}\" /f")
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), $"/delete /tn \"{taskName}\" /f")
                 {
                     CreateNoWindow = true,
                     UseShellExecute = false
@@ -1390,7 +1390,7 @@ namespace WormKiller
         {
             try
             {
-                var psi = new ProcessStartInfo("schtasks.exe", "/query /xml ONE")
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/query /xml ONE")
                 {
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
@@ -3927,12 +3927,13 @@ namespace WormKiller
 
         // Запуск проверки из окна. Всегда работают в фоне; вывод идёт
         // в лог окна, интерактивные вопросы отключены.
-        internal static bool StartGuiScan(ScanMode scanMode, bool fast, bool restorePoint, RuleEngine rules)
+        internal static bool StartGuiScan(ScanMode scanMode, bool fast, bool restorePoint, ProtectionMonitor monitor)
         {
             ResetScanState();
             ThreatAnalyzer.ClearScanCaches();
             scanIncomplete = false;
-            scanRules = fast ? null : rules;
+            scanRules = fast ? null : monitor.Rules;
+            scanIntel = fast ? null : monitor.Intel;
             ruleErrors = ruleFiles = ruleSkipped = 0;
             mode = scanMode;
             fastMode = fast;
@@ -3945,7 +3946,7 @@ namespace WormKiller
                 // A locked file should not discard an otherwise completed scan.
                 return !scanIncomplete && (ruleErrors == 0 || ruleFiles > 0);
             }
-            finally { scanRules = null; }
+            finally { scanRules = null; scanIntel = null; }
         }
 
         static void RunGui(bool startHidden)
@@ -4076,7 +4077,7 @@ namespace WormKiller
         {
             try
             {
-                var psi = new ProcessStartInfo("schtasks.exe",
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"),
                     "/Query /TN \"" + ScheduledTaskName + "\"")
                 {
                     UseShellExecute = false,
@@ -4106,7 +4107,7 @@ namespace WormKiller
             note = "";
             try
             {
-                var psi = new ProcessStartInfo("schtasks.exe", arguments)
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), arguments)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
@@ -4205,22 +4206,23 @@ namespace WormKiller
 
         // Задача запускает программу при входе с highest privileges: UAC не
         // показывается, потому что задача уже зарегистрирована администратором.
-        internal static bool CanRegisterElevatedLaunch(out string note)
+        internal static bool CanRegisterElevatedLaunch(out string note, string installedPath = null)
         {
             note = "لتفعيل الخدمة أو مهمة الدخول، ضع البرنامج داخل مجلد خاص به في Program Files وشغّله من هناك.";
             try
             {
-                string path = Environment.ProcessPath;
+                string path = installedPath ?? Environment.ProcessPath;
                 var root = new DirectoryInfo(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
                 if (string.IsNullOrEmpty(path) || !File.Exists(path) ||
                     Path.GetFileName(path).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase) ||
                     (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
-                var dir = new FileInfo(path).Directory;
-                if (dir == null || !dir.FullName.StartsWith(root.FullName + Path.DirectorySeparatorChar,
+                var image = new FileInfo(path);
+                var dir = image.Directory;
+                if (dir == null || Continuous.SharedWriteAccess(image) || !dir.FullName.StartsWith(root.FullName + Path.DirectorySeparatorChar,
                     StringComparison.OrdinalIgnoreCase)) return false;
                 while (dir != null)
                 {
-                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 || Continuous.SharedWriteAccess(dir)) return false;
                     if (dir.FullName.Equals(root.FullName, StringComparison.OrdinalIgnoreCase))
                     { note = ""; return true; }
                     dir = dir.Parent;
@@ -4231,7 +4233,7 @@ namespace WormKiller
             return false;
         }
 
-        internal static bool SetScheduledTask(bool enabled, out string note)
+        internal static bool SetScheduledTask(bool enabled, out string note, string installedPath = null)
         {
             note = "";
 
@@ -4253,8 +4255,9 @@ namespace WormKiller
                 return false;
             }
 
-            if (!CanRegisterElevatedLaunch(out note)) return false;
-            string temp = Path.Combine(AppContext.BaseDirectory, Path.GetRandomFileName());
+            if (installedPath != null) { file = installedPath; arguments = "--tray"; }
+            if (!CanRegisterElevatedLaunch(out note, file)) return false;
+            string temp = Path.Combine(Path.GetDirectoryName(file), Path.GetRandomFileName());
             try
             {
                 using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -5513,7 +5516,7 @@ namespace WormKiller
         }
 
         // Возвращает имя подписчика или "".
-        static string GetAuthenticodePublisher(string path)
+        internal static string GetAuthenticodePublisher(string path)
         {
             try
             {
@@ -6916,12 +6919,12 @@ namespace WormKiller
                 Height = 62,
                 BackColor = Theme.Bg,
                 Padding = new Padding(18, 11, 18, 11),
-                ColumnCount = 8,
+                ColumnCount = 9,
                 RowCount = 1,
                 Margin = Padding.Empty
             };
-            for (int i = 0; i < 8; i++)
-                tool.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 8f));
+            for (int i = 0; i < 9; i++)
+                tool.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 9f));
 
             var quick = MakeButton("فحص سريع", Theme.Blue, Theme.Ink);
             var full = MakeButton("فحص كامل", Theme.Accent, Theme.Ink);
@@ -6930,11 +6933,32 @@ namespace WormKiller
             var reports = MakeButton("التقارير", Theme.Card, Theme.Text);
             var help = MakeButton("المساعدة", Theme.Card, Theme.Text);
 
+            var ultra = MakeButton("فحص عميق", Theme.Card, Theme.Accent);
+            ultra.Click += (_, _) =>
+            {
+                if (scanning) return;
+                scanning = true;
+                try
+                {
+                    using var dialog = new UltraForm(protection);
+                    dialog.ShowDialog(this);
+                }
+                catch (Exception error) { MessageBox.Show(this, error.Message, "الفحص العميق"); }
+                finally
+                {
+                    scanning = false;
+                    RefreshFindings();
+                    stageLabel.Text = "جاهز للفحص";
+                    bar.Value = 0;
+                }
+            };
             var center = MakeButton("الحماية", Theme.Card, Theme.Accent);
             center.Click += (_, _) =>
             {
                 using var dialog = new ProtectionForm(protection, settings);
-                if (dialog.ShowDialog(this) == DialogResult.Retry) StartScan(ScanMode.Safe, false);
+                var choice = dialog.ShowDialog(this);
+                ApplyGuardSettings();
+                if (choice == DialogResult.Retry) StartScan(ScanMode.Safe, false);
             };
             var maintenance = MakeButton("الصيانة", Theme.Card, Theme.Text);
             maintenance.Click += (s, e) => { using var dialog = new MaintenanceForm(); dialog.ShowDialog(this); };
@@ -6950,13 +6974,14 @@ namespace WormKiller
             tips.SetToolTip(full, "يشمل الفحص الكامل بنية الملفات والسكربتات ومجلدات المستخدم.");
             tips.SetToolTip(clean, "معالجة تلقائية للنتائج مرتفعة الخطورة. راجع التأكيد قبل البدء.");
             tips.SetToolTip(quarantine, "عرض الملفات المحجورة واستعادتها.");
+            tips.SetToolTip(ultra, "فحص الأقراص والأرشيفات وقواعد البيانات مع حفظ التقدم.");
             tips.SetToolTip(center, "الشبكة والحظر وحماية USB والسجل ومقارنة الفحص وقواعد YARA.");
             tips.SetToolTip(reports, "فتح مجلد تقارير TXT وJSON.");
 
-            foreach (var b in new[] { quick, full, clean, quarantine, center, reports, maintenance, help })
+            foreach (var b in new[] { quick, full, ultra, clean, quarantine, center, reports, maintenance, help })
             {
                 b.Dock = DockStyle.Fill;
-                b.Margin = new Padding(5, 0, 5, 0);
+                b.Margin = new Padding(3, 0, 3, 0);
                 tool.Controls.Add(b);
                 scanButtons.Add(b);
             }
@@ -7374,7 +7399,7 @@ namespace WormKiller
             {
                 try
                 {
-                    bool complete = Program.StartGuiScan(scanMode, fast, scanMode == ScanMode.Aggressive, protection.Rules);
+                    bool complete = Program.StartGuiScan(scanMode, fast, scanMode == ScanMode.Aggressive, protection);
                     protection.History.Finish(Program.SnapshotFindings(), fast, complete, Program.RuleCoverage);
                     if (!complete) AppendLog("الفحص غير مكتمل. لم تُحدّث المقارنة.");
                     else AppendLog(protection.History.Summary);
@@ -8032,7 +8057,7 @@ namespace WormKiller
             UpdateTrayText();
 
             protection.Configure(settings.Realtime, settings.ScanUsb);
-            if (settings.Realtime) StartGuard();
+            if (settings.Realtime && ServiceHost.StatusText() != "قيد التشغيل") StartGuard();
             else StopGuard();
 
             scheduleTimer.Interval = 60000;
@@ -8548,6 +8573,7 @@ namespace WormKiller
 
             try
             {
+                if (!protection.Intel.Enabled("VirusTotal")) throw new InvalidOperationException("VirusTotal معطّل في المصادر.");
                 string hash = Program.Sha256OfFile(f.FilePath);
                 if (string.IsNullOrEmpty(hash))
                 {
@@ -8611,7 +8637,7 @@ namespace WormKiller
         void PlanStartupScan()
         {
             if (!settings.ScanOnStart) return;
-            if (DateTime.Now - settings.LastScan < TimeSpan.FromHours(6)) return;
+            if (settings.ScanIntervalHours != 1 && DateTime.Now - settings.LastScan < TimeSpan.FromHours(6)) return;
 
             var timer = new System.Windows.Forms.Timer { Interval = 7000 };
             timer.Tick += (s, e) =>
@@ -8623,10 +8649,14 @@ namespace WormKiller
             timer.Start();
         }
 
+        DateTime nextRetry;
         void ScheduleTick()
         {
+            if (settings.Realtime && guard == null && ServiceHost.StatusText() != "قيد التشغيل") StartGuard();
+            if (DateTime.UtcNow < nextRetry) return;
             if (settings.ScanIntervalHours <= 0 || scanning) return;
-            if (DateTime.Now - settings.LastScan < TimeSpan.FromHours(settings.ScanIntervalHours)) return;
+            if (!ScheduleClock.Due(settings.LastScan.ToUniversalTime(), DateTime.UtcNow, settings.ScanIntervalHours)) return;
+            nextRetry = DateTime.UtcNow.AddMinutes(10);
             AppendLog("=== بدء الفحص المجدول ===");
             StartScan(ScanMode.Safe, true);
         }
@@ -9196,7 +9226,7 @@ namespace WormKiller
                 "يفحص الفحص السريع السجل والخدمات والمهام والعمليات والاتصالات المحلية. يضيف الفحص الكامل تحليل الملفات، ثم بحثًا إضافيًا عند غياب النتائج." + Environment.NewLine + Environment.NewLine +
                 "راجع تفاصيل النتيجة وأسبابها قبل اتخاذ إجراء. يتيح الحجر استعادة الملف من نافذة الحجر. قد تؤدي المعالجة التلقائية إلى حذف ملفات أو إيقاف خدمات." + Environment.NewLine + Environment.NewLine +
                 "من أيقونة منطقة الإعلام يمكنك ضبط الحماية الفورية والفحص الدوري وقائمة الملفات الموثوقة. افتح التقارير لقراءة النتائج التفصيلية." + Environment.NewLine + Environment.NewLine +
-                "في أدوات الصيانة يمكنك مراجعة ملفات التنظيف، وفتح سلة المحذوفات، وإدارة حظر منافذ TCP محليًا. التنظيف مستقل عن الفحص." + Environment.NewLine + Environment.NewLine +
+                "من الحماية راجع السيرفرات وحظر العناوين والمنافذ والمصادر والتشغيل المستمر. يتيح الفحص العميق اختيار الأقراص وحفظ التقدم. التنظيف مستقل عن الفحص." + Environment.NewLine + Environment.NewLine +
                 "حقوق تعديلات النسخة العربية © 2026 " + Program.EditionPublisher;
             
             var pad = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 20, 20, 12), BackColor = Theme.Bg };
@@ -9229,7 +9259,7 @@ namespace WormKiller
                 var terms = new RichTextBox { ReadOnly = true, Dock = DockStyle.Fill, DetectUrls = false,
                     BackColor = Theme.Panel, ForeColor = Theme.Text, RightToLeft = RightToLeft.No };
                 var sections = new List<string>();
-                foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions", "Notices.YaraX", "Notices.YaraXSharp" })
+                foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions", "Notices.YaraX", "Notices.YaraXSharp", "Notices.ScanComponents" })
                 {
                     using var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream(resource));
                     sections.Add(reader.ReadToEnd().TrimEnd());

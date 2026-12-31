@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,16 +17,22 @@ internal record Connection(NetConnection Tcp, string Name, string Path, string R
 internal sealed class ProtectionMonitor : IDisposable
 {
     readonly WindowsSignals signals;
+    ChangeWatch changeWatch;
     readonly CancellationTokenSource shutdown = new();
     readonly HashSet<string> seenDrives = new(StringComparer.OrdinalIgnoreCase);
     readonly SemaphoreSlim usbQueue = new(1);
     readonly HashSet<string> usbInProgress = new(StringComparer.OrdinalIgnoreCase);
     HashSet<string> lastAlerts = new();
     int refreshing;
-    DateTime nextSystem, nextSignals, nextPoll;
+    DateTime nextSystem, nextSignals, nextPoll, nextExpire;
     string lastError;
     volatile bool enabled, scanUsb;
 
+    internal IntelStore Intel { get; }
+    internal EngineUpdates Updates { get; }
+    DateTime nextUpdate;
+    internal ServerBook Servers { get; }
+    internal string Folder { get; }
     internal ProtectionHistory History { get; }
     internal RuleEngine Rules { get; }
     internal Connection[] Connections { get; private set; } = Array.Empty<Connection>();
@@ -35,7 +42,13 @@ internal sealed class ProtectionMonitor : IDisposable
 
     internal ProtectionMonitor(string folder)
     {
+        Folder = folder;
+        Servers = new(folder);
         History = new(folder);
+        Intel = new IntelStore(folder);
+        Updates = new EngineUpdates(Intel, History);
+        try { Intel.Initialize(); }
+        catch (Exception e) { History.Log("قواعد البيانات", "SQLite", e.Message); }
         signals = new(History);
         Rules = new(folder);
     }
@@ -44,6 +57,8 @@ internal sealed class ProtectionMonitor : IDisposable
     {
         enabled = realtime;
         scanUsb = usb;
+        if (enabled) changeWatch ??= new ChangeWatch(History);
+        else { changeWatch?.Dispose(); changeWatch = null; }
     }
 
     internal void Start() => _ = Task.Run(async () =>
@@ -52,6 +67,21 @@ internal sealed class ProtectionMonitor : IDisposable
         {
             while (!shutdown.IsCancellationRequested)
             {
+                if (Updates.Daily && DateTime.UtcNow >= nextUpdate)
+                {
+                    nextUpdate = DateTime.UtcNow.AddHours(1);
+                    _ = Task.Run(async () =>
+                    {
+                        try { await Updates.Update("", false, shutdown.Token); }
+                        catch (Exception e) { History.Log("تحديث المصادر", "التحديث الآلي", e.Message); }
+                    });
+                }
+                if (DateTime.UtcNow >= nextExpire)
+                {
+                    try { Firewall.Expire(); }
+                    catch (Exception e) { History.Log("جدار الحماية", "الحظر المؤقت", e.Message); }
+                    nextExpire = DateTime.UtcNow.AddMinutes(1);
+                }
                 if (enabled && DateTime.UtcNow >= nextPoll) await Refresh();
                 await Task.Delay(1000, shutdown.Token);
             }
@@ -86,7 +116,7 @@ internal sealed class ProtectionMonitor : IDisposable
                 nextSystem = now.AddMinutes(1);
             }
             ReadNetwork();
-            Status = $"{DateTime.Now:T} • {Connections.Length} اتصال TCP خارجي • " +
+            Status = $"{DateTime.Now:T} • {Connections.Length} اتصال TCP بعيد • " +
                 (enabled ? "تحديث كل 5 ثوانٍ تقريبًا" : "الحماية الفورية متوقفة • تحديث يدوي");
             lastError = null;
         }
@@ -115,7 +145,9 @@ internal sealed class ProtectionMonitor : IDisposable
             .GroupBy(x => (x.Pid, x.ImagePath)).ToDictionary(g => g.Key, g => g.Max(x => x.Score));
         var current = new HashSet<string>();
         var rows = new List<Connection>();
-        foreach (var c in tcp.Where(x => x.State == "ESTABLISHED" && Detection.PublicAddress(x.RemoteAddress)))
+        var matches = new Dictionary<(string, int), string>();
+        bool unavailable = false;
+        foreach (var c in tcp.Where(x => x.State == "ESTABLISHED" && IPAddress.TryParse(x.RemoteAddress, out var ip) && !IPAddress.IsLoopback(ip)))
         {
             meta.TryGetValue(c.Pid, out var owner);
             string path = owner?.ExecutablePath ?? "";
@@ -124,8 +156,16 @@ internal sealed class ProtectionMonitor : IDisposable
                 x.App.Equals(path, StringComparison.OrdinalIgnoreCase)).Select(x => x.Device));
             bool writable = ThreatAnalyzer.IsUserWritablePath(path);
             bool verified = writable && (watched || device.Length > 0) && ThreatAnalyzer.IsSignatureChainValid(path);
-            string reason = settings.IsTrusted(path) || Program.IsOwnAppFile(path) ? "" :
+            string reason = !Detection.PublicAddress(c.RemoteAddress) || settings.IsTrusted(path) || Program.IsOwnAppFile(path) ? "" :
                 Detection.Explain(watched, writable, verified, device, scores.GetValueOrDefault((c.Pid, path)));
+            try
+            {
+                if (!unavailable && !matches.TryGetValue((c.RemoteAddress, c.RemotePort), out _))
+                    matches[(c.RemoteAddress, c.RemotePort)] = Intel.NetworkMatch(c.RemoteAddress, c.RemotePort);
+                string result = matches.GetValueOrDefault((c.RemoteAddress, c.RemotePort)) ?? "";
+                if (result.Length > 0) reason = "تطابق مؤشر شبكة • " + result + " " + reason;
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException) { unavailable = true; }
             var row = new Connection(c, owner?.Name ?? "غير متاح", path, reason);
             rows.Add(row);
             if (reason != "" && current.Add(row.Identity) && !lastAlerts.Contains(row.Identity))
@@ -133,7 +173,9 @@ internal sealed class ProtectionMonitor : IDisposable
                     reason + " • " + path, enabled);
         }
         Connections = rows.OrderByDescending(x => x.Reason.Length > 0).ThenBy(x => x.Name).ToArray();
+        Servers.Observe(Connections);
         lastAlerts = current;
+        if (unavailable) throw new InvalidOperationException("تعذّر فحص العناوين مقابل قاعدة المؤشرات المحلية.");
         if (meta.Count == 0) throw new InvalidOperationException("بيانات العمليات غير متاحة عبر WMI.");
     }
 
@@ -185,7 +227,12 @@ internal sealed class ProtectionMonitor : IDisposable
                         scanned++;
                         var matches = new List<string>();
                         if (report.WorthReporting) matches.AddRange(report.Reasons.Take(3));
-                        try { matches.AddRange(Rules.Scan(path).Select(x => "YARA • " + x)); }
+                        try
+                        {
+                            if (Intel.Enabled("YARA-X")) matches.AddRange(Rules.Scan(path).Select(x => "YARA • " + RuleEngine.Explain(x)));
+                            var hash = Program.Sha256OfFile(path);
+                            if (hash.Length > 0) matches.AddRange(Intel.Match(IntelStore.Parse(hash)).Where(x => x != "NSRL"));
+                        }
                         catch (Exception ex)
                         {
                             if (skipped++ == 0) History.Log("USB", drive.Name, "فحص YARA غير مكتمل. " + ex.Message);
@@ -214,6 +261,8 @@ internal sealed class ProtectionMonitor : IDisposable
     {
         shutdown.Cancel();
         enabled = false;
+        changeWatch?.Dispose();
+        Servers.Save();
         Rules.Dispose();
         History.Save();
     }

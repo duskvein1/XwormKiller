@@ -11,16 +11,16 @@ using static WormKiller.ControlsFactory;
 
 namespace WormKiller;
 
-internal sealed class ProtectionForm : Form
+internal sealed partial class ProtectionForm : Form
 {
     readonly ProtectionMonitor monitor;
     readonly GuardSettings settings;
-    readonly TabControl pages = new() { Dock = DockStyle.Fill, Padding = new Point(14, 7), RightToLeftLayout = true };
+    readonly TabControl pages = new() { Dock = DockStyle.Fill, Multiline = true, Padding = new Point(10, 7), RightToLeftLayout = true };
     readonly Label status = Note("");
     readonly Label comparison = Note("");
     readonly ListView network = Grid(("البرنامج", 150), ("PID", 70), ("الوجهة", 200), ("منفذ بعيد", 90),
         ("محلي", 80), ("سبب المراجعة", 340), ("المسار", 420));
-    readonly ListView rules = Grid(("النوع", 120), ("الاتجاه", 155), ("المنفذ أو البرنامج", 650));
+    readonly ListView rules = Grid(("النوع", 120), ("الاتجاه", 155), ("الهدف", 425), ("ينتهي", 175));
     readonly ListView journal = Grid(("الوقت", 165), ("النشاط", 175), ("العنصر", 330), ("التفاصيل", 520));
     readonly ListView differences = Grid(("التغيّر", 150), ("العنصر", 415), ("الأسباب", 530));
     readonly ListView devices = Grid(("المصدر", 120), ("آخر حالة مسجلة", 175), ("الوقت", 170), ("التطبيق", 510));
@@ -72,13 +72,14 @@ internal sealed class ProtectionForm : Form
         root.Controls.Add(pages, 0, 1);
         Controls.Add(root);
 
-        Page("الشبكة", network,
-            Row(Button("معلومات IP…", Geo), Button("حظر البرنامج…", BlockApplication),
+        Page("السيرفرات", network,
+            Row(Button("حظر IP…", () => PickPeer(true), true), Button("سجل واتصالات التطبيقات", PastServers), Button("معلومات IP…", Geo), Button("حظر البرنامج…", BlockApplication),
                 Button("حظر منفذ الوجهة…", PreparePort)),
-            Note("اتصالات TCP العامة القائمة. انقر مرتين للتفاصيل. رقم المنفذ وحده لا يثبت وجود تهديد."));
+            Note("اختر وجهة محلية أو عامة ثم قرر الحظر. انقر مرتين للتفاصيل. قد تفوت الاتصالات القصيرة."));
         Page("الحظر", rules, ports,
+            AddressRow(),
             Row(Button("تحديث القواعد", ReadRules), Button("رفع الحظر المحدد…", Unblock),
-                Note("تعرض القائمة قواعد XwormKiller فقط. يمكنك كتابة رقم منفذ من 1 إلى 65535.")));
+                Note("أدخل نطاقًا مثل 8000-8010. يُرفع المؤقت خلال دقيقة أثناء تشغيل الخدمة أو التطبيق.")));
         ports.Changed += ReadRules;
         var usb = new CheckBox { Text = "فحص USB مع الحماية الفورية", AutoSize = true, Checked = settings.ScanUsb,
             Padding = new Padding(3, 7, 3, 3) };
@@ -101,11 +102,13 @@ internal sealed class ProtectionForm : Form
             Row(Button("فحص كامل بعد التنظيف", () => DialogResult = DialogResult.Retry, true),
                 Note("راجع «بعد التنظيف» في السجل. اختفاء المؤشر وحده لا يثبت سلامة الجهاز.")));
         Page("فحص ملف", result,
-            Row(Button("اختيار ملف…", SelectFile, true), Button("فحص YARA", ScanRule),
+            Row(Button("اختيار ملف…", SelectFile, true), Button("فحص محلي", ScanRule),
                 Button("تحديث القواعد…", Import), Button("استعادة المدمجة…", ResetRules)),
             Row(Note("مفتاح VirusTotal"), apiKey, Button("فحص السمعة…", Lookup)),
             Note("المفتاح لهذه الجلسة فقط. يُرسل طلب البصمة بعد موافقتك. لا يُرفع الملف."));
 
+        BuildSources();
+        AddContinuousPage();
         pages.SelectedIndexChanged += (_, _) =>
         {
             if (pages.SelectedIndex == 1) ReadRules();
@@ -250,7 +253,7 @@ internal sealed class ProtectionForm : Form
 
     async void Run(Func<Task> work)
     {
-        if (busy) return;
+        if (busy) { status.Text = "انتظر اكتمال الطلب الحالي ثم أعد المحاولة."; return; }
         busy = true;
         UseWaitCursor = true;
         try { await work(); }
@@ -268,6 +271,8 @@ internal sealed class ProtectionForm : Form
     void Geo()
     {
         var c = Selected();
+        if (c != null && !Detection.PublicAddress(c.Tcp.RemoteAddress))
+        { MessageBox.Show(this, "لا يمكن مشاركة عنوان خاص أو محجوز."); return; }
         if (c == null || !Confirm(this, $"إرسال عنوان الوجهة {c.Tcp.RemoteAddress} إلى ipwho.is للحصول على الموقع التقريبي؟")) return;
         Run(async () =>
         {
@@ -289,8 +294,10 @@ internal sealed class ProtectionForm : Form
         try
         {
             Fill(rules, Firewall.ListOwned().Select(r => new ListViewItem(new[] {
-                r.Application != null ? "برنامج" : r.Protocol == 6 ? "TCP" : "UDP",
-                r.Direction == Direction.In ? "وارد محلي" : "صادر", r.Application ?? r.Port.ToString() }) { Tag = r }));
+                r.Kind,
+                r.Direction == Direction.In ? "وارد محلي" : "صادر", r.Target, r.Until == 0 ? "دائم" : DateTimeOffset.FromUnixTimeSeconds(r.Until).ToLocalTime().ToString("g") }) { Tag = r })
+                .Concat(Firewall.ListDomains().Select(host =>
+                    new ListViewItem(new[] { "DNS", "صادر", host, "دائم" }) { Tag = host })));
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "تعذّرت قراءة قواعد Windows"); }
     }
@@ -298,6 +305,12 @@ internal sealed class ProtectionForm : Form
     void Unblock()
     {
         if (rules.SelectedItems.Count == 0) { MessageBox.Show(this, "حدد قاعدة أولًا."); return; }
+        if (rules.SelectedItems[0].Tag is string domain)
+        {
+            address.Text = domain;
+            Domain(false);
+            return;
+        }
         var item = (BlockRule)rules.SelectedItems[0].Tag;
         if (!Confirm(this, "إزالة قاعدة الحظر المحددة؟\n" + (item.Application ?? item.Name))) return;
         try { Firewall.Change(new[] { item }, false); ReadRules(); }
@@ -310,10 +323,10 @@ internal sealed class ProtectionForm : Form
         if (row == null) return;
         try
         {
-            var rule = BlockRule.ForApplication(row.Path);
+            var rule = BlockRule.ForApplication(row.Path).Timed(ports.Expiry);
             string warning = row.Path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\",
                 StringComparison.OrdinalIgnoreCase) ? "قد تتوقف خدمات Windows التي تستخدم هذا البرنامج.\n" : "";
-            if (!Confirm(this, warning + $"حظر كل الاتصالات الصادرة لهذا البرنامج عبر جدار حماية Windows؟\n{row.Path}\nيمكن التراجع من تبويب الحظر.")) return;
+            if (!Confirm(this, warning + $"حظر كل الاتصالات الصادرة لهذا البرنامج عبر جدار حماية Windows؟ • {ports.Duration.Text}\n{row.Path}\nيمكن التراجع من تبويب الحظر.")) return;
             using var process = Process.GetProcessById(row.Tcp.Pid);
             if (!string.Equals(ThreatAnalyzer.ProcessPath(process), row.Path, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("تغيّرت العملية. حدّث القائمة.");
@@ -335,7 +348,7 @@ internal sealed class ProtectionForm : Form
         using var dialog = new OpenFileDialog { CheckFileExists = true };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         selectedFile = dialog.FileName;
-        ShowResult("اختر فحص YARA المحلي أو الاستعلام عن السمعة بالبصمة.");
+        ShowResult("اختر الفحص المحلي أو الاستعلام عن السمعة بالبصمة.");
     }
 
     bool HasFile()
@@ -350,9 +363,36 @@ internal sealed class ProtectionForm : Form
         if (!HasFile()) return;
         Run(async () =>
         {
-            var matches = await Task.Run(() => monitor.Rules.Scan(selectedFile));
-            ShowResult(monitor.Rules.Status + "\n\n" + (matches.Length == 0 ? "لا توجد مطابقة ضمن القواعد النشطة." :
-                "تحتاج المطابقات التالية إلى مراجعة:\n" + string.Join("\n", matches)));
+            string summary = await Task.Run(async () =>
+            {
+                string hash = Program.Sha256OfFile(selectedFile);
+                if (hash.Length != 64) throw new IOException("تعذّرت قراءة الملف.");
+                var matches = monitor.Intel.Match(IntelStore.Parse(hash));
+                string text = $"SHA256\n{hash}\n";
+                text += matches.Any() ? "مطابقات البصمة • " + string.Join("، ", matches) : "لا توجد مطابقة في البصمات المحلية المفعّلة.";
+                if (matches.Contains("NSRL")) text += "\nNSRL مرجع للبرامج المعروفة، ولا يضمن السلامة.";
+                if (monitor.Intel.Enabled("YARA-X"))
+                {
+                    try
+                    {
+                        var rules = monitor.Rules.Scan(selectedFile);
+                        text += "\n" + monitor.Rules.Status + "\n" + (rules.Length == 0 ? "لم تتطابق قواعد YARA." :
+                            string.Join("\n", rules.Select(RuleEngine.Explain)));
+                    }
+                    catch (Exception e) { text += "\nلم يكتمل YARA • " + e.Message; }
+                }
+                if (monitor.Intel.Enabled("ClamAV"))
+                {
+                    try
+                    {
+                        var result = await ClamEngine.Invoke(selectedFile, closing.Token);
+                        text += "\n" + (result.Length == 0 ? "لم يرصد ClamAV تطابقًا." : result);
+                    }
+                    catch (Exception e) { text += "\nلم يكتمل ClamAV • " + e.Message; }
+                }
+                return text;
+            });
+            ShowResult(summary);
         });
     }
 
@@ -367,6 +407,7 @@ internal sealed class ProtectionForm : Form
             if (IsDisposed || !Confirm(this, "تحديث القواعد الإضافية من هذا المصدر الموثوق؟ تحقّق من بصمته أولًا.\n" +
                 file + "\nSHA256\n" + RuleEngine.Digest(bytes))) return;
             await Task.Run(() => monitor.Rules.Update(bytes));
+            monitor.Intel.Stamp("YARA-X");
             ShowResult(monitor.Rules.Status);
         });
     }
@@ -382,6 +423,7 @@ internal sealed class ProtectionForm : Form
         if (!HasFile()) return;
         Run(async () =>
         {
+            if (!monitor.Intel.Enabled("VirusTotal")) throw new InvalidOperationException("VirusTotal معطّل في المصادر.");
             string hash = await Task.Run(() => Program.Sha256OfFile(selectedFile));
             if (IsDisposed) return;
             if (hash.Length != 64) throw new IOException("تعذّر حساب بصمة الملف.");

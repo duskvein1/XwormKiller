@@ -9,9 +9,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>4.8.0</Version>
-    <AssemblyVersion>4.8.0.0</AssemblyVersion>
-    <FileVersion>4.8.0.0</FileVersion>
+    <Version>5.0.0</Version>
+    <AssemblyVersion>5.0.0.0</AssemblyVersion>
+    <FileVersion>5.0.0.0</FileVersion>
     <Authors>Po7</Authors>
     <Company>Po7</Company>
     <Copyright>Copyright © 2026 Po7 (Arabic edition contributions)</Copyright>
@@ -28,11 +28,15 @@
     <Compile Remove="tests/**/*.cs" />
     <InternalsVisibleTo Include="XwormKiller.Checks" />
     <PackageReference Include="System.Management" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
     <PackageReference Include="YaraXSharp" Version="1.1.1.190" />
   </ItemGroup>
   <ItemGroup>
     <!-- Иконка окна и трея грузится из ресурса, чтобы работала и при
          запуске через "dotnet XwormKiller.dll". -->
+    <EmbeddedResource Include="licenses/ScanComponents.txt" LogicalName="Notices.ScanComponents" />
     <EmbeddedResource Include="licenses/Yara-X.txt" LogicalName="Notices.YaraX" />
     <EmbeddedResource Include="licenses/YaraXSharp.txt" LogicalName="Notices.YaraXSharp" />
     <EmbeddedResource Include="LICENSE" LogicalName="Notices.Edition" />

@@ -22,11 +22,12 @@ namespace WormKiller
 
             while (true)
             {
+                var started = DateTime.UtcNow;
                 try { RunOnce(stop, settings); }
                 catch (Exception ex) { ServiceMode.LogCrash(ex); }
 
-                int hours = settings.ScanIntervalHours > 0 ? settings.ScanIntervalHours : 24;
-                if (stop.WaitOne(TimeSpan.FromHours(hours))) return;
+                // One sequential worker. Skip missed intervals if a scan ran longer than an hour.
+                if (stop.WaitOne(ScheduleClock.UntilNext(started, DateTime.UtcNow))) return;
             }
         }
 
@@ -50,7 +51,7 @@ namespace WormKiller
                     if (settings.IsTrusted(file)) continue;
 
                     long length;
-                    try { length = new FileInfo(file).Length; } catch { continue; }
+                    try { if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) continue; length = new FileInfo(file).Length; } catch { continue; }
                     if (length == 0 || length > 96L * 1024 * 1024) continue;
 
                     scanned++;
@@ -94,7 +95,7 @@ namespace WormKiller
 
                     ServiceNotify.Threat(report.Score, file);
                     Program.GuardLog("فحص الخدمة: الدرجة " + report.Score + " · " + file
-                        + " · " + report.Confirmation.Label
+                        + " · " + Ui.VerdictLabel(report.Verdict)
                         + (deletedNow ? " ← تم الحذف" : quarantinedNow ? " ← نُقل إلى الحجر" : ""));
                 }
             }
@@ -104,7 +105,7 @@ namespace WormKiller
                 + ", " + (DateTime.Now - started).TotalSeconds.ToString("F0") + " c");
         }
 
-        static IEnumerable<string> CollectRoots()
+        internal static IEnumerable<string> CollectRoots()
         {
             var roots = new List<string>();
 
@@ -138,7 +139,10 @@ namespace WormKiller
         {
             try
             {
-                if (Directory.Exists(path)) roots.Add(path);
+                if (!Directory.Exists(path)) return;
+                for (var dir = new DirectoryInfo(path); dir != null; dir = dir.Parent)
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return;
+                roots.Add(path);
             }
             catch { }
         }

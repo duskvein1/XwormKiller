@@ -121,11 +121,12 @@ namespace WormKiller
             stopRequested = new ManualResetEvent(false);
             workerFinished = new ManualResetEvent(false);
 
-            ReportStatus(SERVICE_START_PENDING, 5000);
+            ReportStatus(SERVICE_START_PENDING, 20000);
+            using var ready = new ManualResetEvent(false);
 
             var worker = new Thread(() =>
             {
-                try { ServiceMode.Run(stopRequested); }
+                try { ServiceMode.Run(stopRequested, ready); }
                 catch (Exception ex) { ServiceMode.LogCrash(ex); }
                 finally
                 {
@@ -138,9 +139,14 @@ namespace WormKiller
             };
             worker.Start();
 
-            ReportStatus(SERVICE_RUNNING, 0);
-
-            stopRequested.WaitOne();
+            // A worker can fail before the file watchers and the periodic scanner are ready.
+            int signal = WaitHandle.WaitAny(new WaitHandle[] { workerFinished, stopRequested, ready }, 15000);
+            if (signal == 2)
+            {
+                ReportStatus(SERVICE_RUNNING, 0);
+                WaitHandle.WaitAny(new WaitHandle[] { stopRequested, workerFinished });
+            }
+            stopRequested.Set();
             ReportStatus(SERVICE_STOP_PENDING, 15000);
 
             // Даём защите корректно закрыться: дождаться освобождения
@@ -305,11 +311,11 @@ namespace WormKiller
             }
         }
 
-        internal static bool Install(out string note)
+        internal static bool Install(out string note, string installedPath = null)
         {
-            if (!Program.CanRegisterElevatedLaunch(out note)) return false;
+            if (!Program.CanRegisterElevatedLaunch(out note, installedPath)) return false;
 
-            string binary = "\"" + Environment.ProcessPath + "\" --service";
+            string binary = "\"" + (installedPath ?? Environment.ProcessPath) + "\" --service";
 
             IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CREATE_SERVICE);
             if (scm == IntPtr.Zero)

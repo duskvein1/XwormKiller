@@ -41,7 +41,7 @@ namespace WormKiller
         public bool AutoStart { get; set; }
         public bool AutoStartTask { get; set; }
         public bool TrayHintShown { get; set; }
-        public int ScanIntervalHours { get; set; }        // 0 = по расписанию не проверять
+        public int ScanIntervalHours { get; set; } = 1;        // 0 = по расписанию не проверять
         public int NotifyScore { get; set; } = 80;
         public DateTime LastScan { get; set; } = DateTime.MinValue;
 
@@ -80,7 +80,7 @@ namespace WormKiller
                     if (s != null)
                     {
                         if (s.NotifyScore < 40 || s.NotifyScore > 200) s.NotifyScore = 80;
-                        if (s.ScanIntervalHours < 0) s.ScanIntervalHours = 0;
+                        if (s.ScanIntervalHours is < 0 or > 720) s.ScanIntervalHours = 0;
                         if (s.TrustedPaths == null) s.TrustedPaths = new List<string>();
                         s.TrustedPaths = CleanPaths(s.TrustedPaths);
                         return s;
@@ -154,15 +154,22 @@ namespace WormKiller
 
         public void Save()
         {
+            try { SaveChecked(); } catch { }
+        }
+
+        internal void SaveChecked()
+        {
+            Directory.CreateDirectory(Folder);
+            TrustedPaths = CleanPaths(TrustedPaths ?? new List<string>());
+            var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+            string stage = SettingsPath + "." + Guid.NewGuid().ToString("N");
             try
             {
-                Directory.CreateDirectory(Folder);
-                TrustedPaths = CleanPaths(TrustedPaths ?? new List<string>());
-                string json = JsonSerializer.Serialize(this,
-                    new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(SettingsPath, json, new UTF8Encoding(false));
+                using (var stream = new FileStream(stage, FileMode.CreateNew, FileAccess.Write))
+                    stream.Write(Encoding.UTF8.GetBytes(json));
+                File.Move(stage, SettingsPath, true);
             }
-            catch { }
+            finally { File.Delete(stage); }
         }
     }
 
@@ -286,6 +293,9 @@ namespace WormKiller
             AddDir(dirs, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), false);
             AddDir(dirs, Environment.GetFolderPath(Environment.SpecialFolder.Startup), false);
             AddDir(dirs, Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), false);
+
+            if (ServiceMode.DataDir != null)
+                foreach (string root in ServiceScanner.CollectRoots()) AddDir(dirs, root, true);
 
             foreach (var d in dirs)
             {

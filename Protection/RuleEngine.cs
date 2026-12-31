@@ -12,6 +12,7 @@ internal sealed class RuleEngine : IDisposable
     const int Limit = 1024 * 1024;
     internal const int FileLimit = 32 * 1024 * 1024;
     // Require multiple independent markers. A match is for review only.
+    const int BuiltinCount = 3;
     const string Builtin = """
         rule XWK_RemoteControl_Indicators {
             strings:
@@ -23,6 +24,27 @@ internal sealed class RuleEngine : IDisposable
             condition:
                 uint16(0) == 0x5a4d and $family and 2 of ($a,$b,$c,$d)
         }
+        rule XWK_Keystroke_Collection_Indicators {
+            strings:
+                $hook = "SetWindowsHookEx" ascii wide
+                $key = "GetAsyncKeyState" ascii wide
+                $context = "GetForegroundWindow" ascii wide
+                $log = "keylogs" ascii wide nocase
+                $logger = "keylogger" ascii wide nocase
+            condition:
+                uint16(0) == 0x5a4d and ($hook or $key) and $context and ($log or $logger)
+        }
+        rule XWK_Credential_Collection_Indicators {
+            strings:
+                $db = "Login Data" ascii wide
+                $cookies = "Network\\Cookies" ascii wide
+                $token = "Local State" ascii wide
+                $passwords = "logins.json" ascii wide
+                $send = "UploadData" ascii wide
+                $webhook = "/api/webhooks/" ascii wide
+            condition:
+                uint16(0) == 0x5a4d and 3 of ($db,$cookies,$token,$passwords) and ($send or $webhook)
+        }
         """;
     readonly string path;
     readonly object gate = new();
@@ -30,6 +52,16 @@ internal sealed class RuleEngine : IDisposable
     Compiler owner;
     Rules active;
     bool disposed;
+    internal int Count { get; private set; }
+    internal bool HasBackup => File.Exists(path + ".previous");
+    internal void Revert()
+    {
+        lock (gate)
+        {
+            byte[] prior = ReadSource(path + ".previous");
+            Update(prior);
+        }
+    }
     internal string Status { get; private set; } = "لم يُشغّل محرك القواعد بعد";
 
     internal RuleEngine(string folder) => path = Path.Combine(folder, "custom.yar");
@@ -98,14 +130,25 @@ internal sealed class RuleEngine : IDisposable
             var next = built.Item1;
             if (built.Item2?.Length > 0) throw new InvalidDataException(built.Item2[0].text);
             int count = next.Count();
-            if (source != null && count < 2) throw new InvalidDataException("لم تُكتشف قاعدة إضافية صالحة.");
+            if (source != null && count <= BuiltinCount) throw new InvalidDataException("لم تُكتشف قاعدة إضافية صالحة.");
             if (save)
             {
+                if (File.Exists(path))
+                {
+                    string backup = stage + ".bak";
+                    try
+                    {
+                        WriteNew(backup, ReadSource(path));
+                        File.Move(backup, path + ".previous", true);
+                    }
+                    finally { File.Delete(backup); }
+                }
                 if (source == null) File.Delete(path);
                 else File.Move(stage + ".yar", path, true);
             }
             owner?.Dispose();
             active = next;
+            Count = count;
             owner = compiler;
             compiler = null;
             Status = $"قواعد YARA النشطة: {count}" +
@@ -125,6 +168,14 @@ internal sealed class RuleEngine : IDisposable
         output.Write(bytes);
     }
 
+    internal static string Explain(string rule) => rule switch
+    {
+        "XWK_RemoteControl_Indicators" => "مؤشرات مشتركة لعائلة XWorm وملحقات التحكم عن بُعد",
+        "XWK_Keystroke_Collection_Indicators" => "مؤشرات تسجيل ضغطات المفاتيح وربطها بالنافذة النشطة",
+        "XWK_Credential_Collection_Indicators" => "مؤشرات جمع بيانات عدة متصفحات مع آلية إرسال",
+        _ => "قاعدة محلية مخصصة"
+    } + " • " + rule;
+
     internal string[] Scan(string file)
     {
         lock (gate)
@@ -137,6 +188,17 @@ internal sealed class RuleEngine : IDisposable
             if (input.Length == 0) return Array.Empty<string>();
             var bytes = new byte[(int)input.Length];
             input.ReadExactly(bytes);
+            return Scan(bytes);
+        }
+    }
+
+    internal string[] Scan(byte[] bytes)
+    {
+        if (bytes.Length == 0) return Array.Empty<string>();
+        if (bytes.Length > FileLimit) throw new InvalidDataException("تجاوز حد YARA.");
+        lock (gate)
+        {
+            Load();
             using var scanner = new Scanner(active, YRX_SCANNER_FLAGS.LOAD_IDENTIFIER);
             scanner.SetTimeout(3);
             scanner.Scan(bytes);

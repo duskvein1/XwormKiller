@@ -37,7 +37,7 @@ internal static class Checks
             Check(!Program.IsOwnAppFile(Path.Combine(root, "XwormKiller.exe")), "A matching filename alone grants no exemption");
             Check(!Program.EnumerateFilesSafe(root, 8, () => true).Any(), "An expired sweep stops before enumeration");
             Check(Program.EditionPublisher == "Po7", "The Arabic edition displays its compiled publisher");
-            foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions", "Notices.YaraX", "Notices.YaraXSharp" })
+            foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions", "Notices.YaraX", "Notices.YaraXSharp", "Notices.ScanComponents" })
             {
                 using var notice = typeof(Program).Assembly.GetManifestResourceStream(resource);
                 Check(notice != null && notice.Length > 0, "Bundled licensing notice: " + resource);
@@ -45,6 +45,39 @@ internal static class Checks
             using var monitor = new ProtectionMonitor(root);
             using var center = new ProtectionForm(monitor, new GuardSettings { Realtime = false });
             Check(center.RightToLeftLayout && center.Text.Contains("الحماية"), "Protection center initializes without enabling monitoring");
+            using var deep = new UltraForm(monitor);
+            Check(deep.RightToLeftLayout && deep.Text.Contains("العميق"), "Deep scan dialog initializes");
+            var samples = Directory.CreateDirectory(Path.Combine(root, "samples")).FullName;
+            var item = Path.Combine(samples, "example.fixture");
+            File.WriteAllText(item, "fixture");
+            File.SetAttributes(item, FileAttributes.Hidden);
+            var fingerprint = IntelStore.Parse(Program.Sha256OfFile(item));
+            monitor.Intel.Replace("Po7", new[] { fingerprint });
+            using (var scan = new UltraScan(monitor, 100, false))
+            {
+                scan.Run(new[] { samples }, false, false);
+                Check(scan.Visited == 1 && scan.Hits == 1 && scan.Partial == 0 && File.Exists(item) &&
+                    scan.Rows.Single().Providers.Contains("Po7") && File.Exists(scan.ReportPath), "Review a hidden fixture, report and leave it untouched");
+            }
+            using (var scan = new UltraScan(monitor, 100, false))
+            {
+                scan.Pause(true);
+                var run = System.Threading.Tasks.Task.Run(() => scan.Run(new[] { samples }, false, false));
+                try
+                {
+                    Check(System.Threading.SpinWait.SpinUntil(() => scan.ReportPath != null, 10000) && scan.Paused && scan.Visited == 0,
+                        "Pause before enumeration");
+                }
+                finally { scan.Stop(); run.GetAwaiter().GetResult(); }
+                using var journal = new ScanJournal(monitor.Intel);
+                Check(journal.Pending == samples, "Cancellation retains the scan scope");
+            }
+            using (var scan = new UltraScan(monitor, 100, false))
+            {
+                scan.Run(new[] { samples }, true, false);
+                using var journal = new ScanJournal(monitor.Intel);
+                Check(scan.Hits == 1 && journal.Pending == null, "Resume saved scan through completion");
+            }
             var ports = TcpTable.Read();
             Check(ports.All(c => c.Protocol == "TCP" && c.LocalPort is >= 0 and <= 65535), "Read native TCP table without changing network settings");
             var first = new Finding { Kind = FindingKind.Process, ImagePath = other, Pid = 10, Target = "app (10)" };
@@ -75,6 +108,6 @@ internal static class Checks
                 finally { Console.SetOut(output); Console.SetError(errors); }
             }
         }
-        finally { GuardSettings.DataOverride = null; Directory.Delete(root, true); }
+        finally { GuardSettings.DataOverride = null; Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(root, true); }
     }
 }
