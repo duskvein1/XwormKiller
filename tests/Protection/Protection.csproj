@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Protection/Detection.cs" />
+    <Compile Include="../../Protection/RuleEngine.cs" />
+    <Compile Include="../../Protection/Firewall.cs" />
+    <Compile Include="../../Protection/TcpTable.cs" />
+    <Compile Include="../../Protection/Reputation.cs" />
+    <Compile Include="../../Protection/ProtectionHistory.cs" />
+    <PackageReference Include="YaraXSharp" Version="1.1.1.190" />
+  </ItemGroup>
+</Project>

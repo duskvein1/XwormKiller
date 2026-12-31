@@ -72,7 +72,8 @@ namespace WormKiller
         DefenderExclusion,
         HostsEntry,
         ComHijack,
-        BrowserPolicy
+        BrowserPolicy,
+        RuleMatch
     }
 
     enum FindingAction
@@ -99,6 +100,9 @@ namespace WormKiller
         // Для действий над процессами (никакого парсинга PID из строки).
         public int Pid;
         public string ProcessName = "";
+        public string ImagePath = "";
+        public string Peer = "";
+        public bool FromMonitor;
 
         // Для действий над файлами.
         public string FilePath = "";
@@ -142,7 +146,7 @@ namespace WormKiller
         const uint PROCESS_SUSPEND_RESUME = 0x0800;
 
         static int currentPid = 0;
-        internal const string AppVersion = "4.7.1";
+        internal const string AppVersion = "4.8.0";
         internal static readonly string EditionPublisher =
             typeof(Program).Assembly.GetCustomAttribute<AssemblyCompanyAttribute>().Company;
         static ScanMode mode = ScanMode.Safe;
@@ -352,6 +356,7 @@ namespace WormKiller
         internal static bool AddRealtimeFinding(Finding f)
         {
             if (f == null) return false;
+            f.FromMonitor = true;
             lock (findingsLock)
             {
                 if (!findingKeys.Add(f.Kind + "|" + f.Target)) return false;
@@ -470,7 +475,8 @@ namespace WormKiller
                 && HandleAutoFile(f))
                 return;
 
-            if (mode == ScanMode.Safe)
+            // A network observation on its own never authorizes terminating its owner.
+            if (mode == ScanMode.Safe || f.Kind == FindingKind.NetworkConnection)
             {
                 f.Action = FindingAction.None;
                 f.ActionNote = "بانتظار قرار";
@@ -1633,6 +1639,7 @@ namespace WormKiller
                         Score = report.Score,
                         Reasons = report.Reasons,
                         Pid = proc.Id,
+                        ImagePath = pm?.ExecutablePath ?? "",
                         ProcessName = proc.ProcessName
                     };
 
@@ -1679,7 +1686,8 @@ namespace WormKiller
                     // Копия, чтобы не портить кэш анализа процесса.
                     ThreatReport report = ThreatAnalyzer.AnalyzeProcess(proc, pm).Copy();
 
-                    if (c2Link) report.Add(70, $"اتصال قائم مع {c.RemoteAddress}:{c.RemotePort} على منفذ خاضع للمراقبة");
+                    if (!Detection.NetworkFinding(report.Score, c2Link || ratListen)) continue;
+                    if (c2Link) report.Add(30, $"اتصال قائم مع {c.RemoteAddress}:{c.RemotePort} على منفذ خاضع للمراقبة");
                     if (ratListen) report.Add(40, $"تستمع العملية على المنفذ الخاضع للمراقبة {c.LocalPort}");
 
                     // Соединение с интернетом само по себе нейтрально,
@@ -1696,6 +1704,8 @@ namespace WormKiller
                     var f = new Finding
                     {
                         Kind = FindingKind.NetworkConnection,
+                        ImagePath = pm?.ExecutablePath ?? "",
+                        Peer = listening ? "listen:" + c.LocalPort : c.RemoteAddress + ":" + c.RemotePort,
                         Target = $"{proc.ProcessName} (PID {c.Pid}) {c.LocalAddress}:{c.LocalPort} -> {c.RemoteAddress}:{c.RemotePort}",
                         Score = report.Score,
                         Reasons = report.Reasons,
@@ -2885,6 +2895,7 @@ namespace WormKiller
                         string ext = Path.GetExtension(file).ToLowerInvariant();
                         if (!DeepScan.IsScannable(ext)) continue;
 
+                        InspectRules(file);
                         var rep = ThreatAnalyzer.AnalyzeFile(file);
                         if (!rep.WorthReporting) continue;
 
@@ -3916,14 +3927,25 @@ namespace WormKiller
 
         // Запуск проверки из окна. Всегда работают в фоне; вывод идёт
         // в лог окна, интерактивные вопросы отключены.
-        internal static void StartGuiScan(ScanMode scanMode, bool fast, bool restorePoint)
+        internal static bool StartGuiScan(ScanMode scanMode, bool fast, bool restorePoint, RuleEngine rules)
         {
             ResetScanState();
+            ThreatAnalyzer.ClearScanCaches();
+            scanIncomplete = false;
+            scanRules = fast ? null : rules;
+            ruleErrors = ruleFiles = ruleSkipped = 0;
             mode = scanMode;
             fastMode = fast;
             makeRestorePoint = restorePoint;
             nonInteractive = true;
-            ExecuteScan();
+            try
+            {
+                ExecuteScan();
+                if (!fast) WriteInfo($"YARA • فُحص {ruleFiles} • خارج الحدود {ruleSkipped} • تعذّر {ruleErrors}");
+                // A locked file should not discard an otherwise completed scan.
+                return !scanIncomplete && (ruleErrors == 0 || ruleFiles > 0);
+            }
+            finally { scanRules = null; }
         }
 
         static void RunGui(bool startHidden)
@@ -4565,6 +4587,7 @@ namespace WormKiller
                 catch (Exception ex)
                 {
                     sw.Stop();
+                    scanIncomplete = true;
                     Ui.StageFail(i + 1, total, stage.Name, ex.Message);
                     Ui.RaiseStage(i + 1, total, stage.Name, -1);
                     continue;
@@ -4615,17 +4638,6 @@ namespace WormKiller
     // ========================================================================
     //                       NetworkInspector
     // ========================================================================
-    struct NetConnection
-    {
-        public string Protocol;
-        public string LocalAddress;
-        public int LocalPort;
-        public string RemoteAddress;
-        public int RemotePort;
-        public string State;
-        public int Pid;
-    }
-
     static class NetworkInspector
     {
         // RAT-порты: убраны 8080, 3306, 3389, 5900 (легитимные).
@@ -4635,97 +4647,9 @@ namespace WormKiller
             1604, 31337, 54321, 50000, 50001
         };
 
-        static readonly Regex _splitRegex = new Regex(@"\s+", RegexOptions.Compiled);
+        public static List<NetConnection> GetConnections() => TcpTable.Read();
 
-        public static List<NetConnection> GetConnections()
-        {
-            var result = new List<NetConnection>();
-            try
-            {
-                var psi = new ProcessStartInfo("netstat.exe", "-ano")
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.ASCII
-                };
-                using (var p = Process.Start(psi))
-                {
-                    if (p == null) return result;
-                    string output = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit(10000);
-
-                    foreach (string raw in output.Split('\n'))
-                    {
-                        string line = raw.Trim();
-                        if (line.Length == 0) continue;
-                        if (!line.StartsWith("TCP", StringComparison.OrdinalIgnoreCase) &&
-                            !line.StartsWith("UDP", StringComparison.OrdinalIgnoreCase)) continue;
-
-                        string[] parts = _splitRegex.Split(line);
-                        if (parts.Length < 4) continue;
-
-                        var conn = new NetConnection { Protocol = parts[0].ToUpperInvariant() };
-                        SplitEndpoint(parts[1], out conn.LocalAddress, out conn.LocalPort);
-
-                        if (conn.Protocol == "TCP" && parts.Length >= 5)
-                        {
-                            SplitEndpoint(parts[2], out conn.RemoteAddress, out conn.RemotePort);
-                            conn.State = parts[3];
-                            conn.Pid = ParseInt(parts[4]);
-                        }
-                        else if (parts.Length >= 4)
-                        {
-                            SplitEndpoint(parts[2], out conn.RemoteAddress, out conn.RemotePort);
-                            conn.State = "";
-                            conn.Pid = ParseInt(parts[parts.Length - 1]);
-                        }
-                        result.Add(conn);
-                    }
-                }
-            }
-            catch { }
-            return result;
-        }
-
-        static void SplitEndpoint(string endpoint, out string address, out int port)
-        {
-            address = endpoint; port = 0;
-            int idx = endpoint.LastIndexOf(':');
-            if (idx < 0) return;
-            address = endpoint.Substring(0, idx);
-            if (!int.TryParse(endpoint.Substring(idx + 1), out port)) port = 0;
-        }
-
-        static int ParseInt(string s) { int v; return int.TryParse(s, out v) ? v : 0; }
-
-        public static bool IsRoutableRemote(string address)
-        {
-            if (string.IsNullOrEmpty(address)) return false;
-            if (address == "0.0.0.0" || address == "*" || address == "::") return false;
-
-            if (address.StartsWith("["))
-            {
-                // IPv6 из netstat приходит в скобках.
-                string v6 = address.Trim('[', ']');
-                if (v6 == "::1" || v6.StartsWith("fe80") || v6.StartsWith("fc") || v6.StartsWith("fd"))
-                    return false;
-                return true;
-            }
-
-            if (address == "127.0.0.1" || address == "::1") return false;
-            if (address.StartsWith("10.") || address.StartsWith("192.168.")) return false;
-            if (address.StartsWith("169.254.")) return false;
-            if (address.StartsWith("100.64.") || address.StartsWith("100.65.")
-                || address.StartsWith("100.66.") || address.StartsWith("100.67.")) return false;  // CGNAT
-            if (address.StartsWith("172."))
-            {
-                string[] o = address.Split('.');
-                int s;
-                if (o.Length > 1 && int.TryParse(o[1], out s) && s >= 16 && s <= 31) return false;
-            }
-            return true;
-        }
+        public static bool IsRoutableRemote(string address) => Detection.PublicAddress(address);
 
         public static bool IsRatPort(int port)
         {
@@ -4798,6 +4722,7 @@ namespace WormKiller
     {
         public int Pid;
         public int ParentPid;
+        public long Created;
         public string Name = "";
         public string ExecutablePath = "";
         public string CommandLine = "";
@@ -4906,6 +4831,13 @@ namespace WormKiller
         static readonly TimeSpan ProcCacheTtl = TimeSpan.FromSeconds(20);
 
         // Путь процесса без исключений — нужен наблюдателю в реальном времени.
+        internal static void ClearScanCaches()
+        {
+            _fileCache.Clear();
+            _procCache.Clear();
+            _sigCache.Clear();
+        }
+
         public static string ProcessPath(Process proc)
         {
             return SafeMainModulePath(proc);
@@ -5729,16 +5661,19 @@ namespace WormKiller
             }
         }
 
-        public static Dictionary<int, ProcessMeta> SnapshotProcesses()
+        public static Dictionary<int, ProcessMeta> SnapshotProcesses(bool includeCommandLine = true)
         {
             var map = new Dictionary<int, ProcessMeta>();
             try
             {
-                using (var searcher = new ManagementObjectSearcher(
-                    "SELECT ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine FROM Win32_Process"))
+                string columns = "ProcessId, ParentProcessId, Name, ExecutablePath, CreationDate";
+                if (includeCommandLine) columns += ", CommandLine";
+                using (var searcher = new ManagementObjectSearcher($"SELECT {columns} FROM Win32_Process"))
+                using (var instances = searcher.Get())
                 {
-                    foreach (var o in searcher.Get())
+                    foreach (var o in instances)
                     {
+                        using var instance = o;
                         try
                         {
                             var meta = new ProcessMeta
@@ -5747,8 +5682,10 @@ namespace WormKiller
                                 ParentPid = ToInt(o["ParentProcessId"]),
                                 Name = o["Name"]?.ToString() ?? "",
                                 ExecutablePath = o["ExecutablePath"]?.ToString() ?? "",
-                                CommandLine = o["CommandLine"]?.ToString() ?? ""
+                                CommandLine = includeCommandLine ? o["CommandLine"]?.ToString() ?? "" : ""
                             };
+                            try { meta.Created = ManagementDateTimeConverter.ToDateTime(o["CreationDate"].ToString()).Ticks; }
+                            catch { }
                             if (meta.Pid > 0) map[meta.Pid] = meta;
                         }
                         catch { }
@@ -5756,6 +5693,9 @@ namespace WormKiller
                 }
             }
             catch { }
+            foreach (var m in map.Values)
+                if (map.TryGetValue(m.ParentPid, out var parent))
+                    m.ParentPid = Detection.Parent(m.Pid, m.ParentPid, m.Created, parent.Created);
             return map;
         }
 
@@ -6162,6 +6102,7 @@ namespace WormKiller
         {
             switch (kind)
             {
+                case FindingKind.RuleMatch:         return "YARA";
                 case FindingKind.Process:           return "عملية";
                 case FindingKind.File:              return "الملف";
                 case FindingKind.RegistryValue:     return "السجل";
@@ -6775,6 +6716,7 @@ namespace WormKiller
 
         // Резидентная защита: иконка в трее, наблюдатели, расписание.
         readonly GuardSettings settings;
+        readonly ProtectionMonitor protection;
         readonly System.Windows.Forms.Timer scheduleTimer = new System.Windows.Forms.Timer();
         readonly bool startHidden;
         NotifyIcon tray;
@@ -6791,6 +6733,22 @@ namespace WormKiller
             RightToLeftLayout = true;
             this.startHidden = startHidden;
             settings = GuardSettings.Load();
+            protection = new ProtectionMonitor(GuardSettings.DataOverride ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XwormKiller"));
+            protection.History.Alert += item =>
+            {
+                if (!IsHandleCreated || IsDisposed) return;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        AppendLog(item.Category + " • " + item.Target + " • " + item.Detail);
+                        Notify(item.Category, item.Target + "\n" + item.Detail, ToolTipIcon.Warning);
+                    }));
+                }
+                catch (InvalidOperationException) { }
+            };
+            Disposed += (_, _) => protection.Dispose();
             settings.AutoStart = Program.AutoStartEnabled();
             settings.AutoStartTask = Program.ScheduledTaskExists();
 
@@ -6958,12 +6916,12 @@ namespace WormKiller
                 Height = 62,
                 BackColor = Theme.Bg,
                 Padding = new Padding(18, 11, 18, 11),
-                ColumnCount = 7,
+                ColumnCount = 8,
                 RowCount = 1,
                 Margin = Padding.Empty
             };
-            for (int i = 0; i < 7; i++)
-                tool.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 7f));
+            for (int i = 0; i < 8; i++)
+                tool.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 8f));
 
             var quick = MakeButton("فحص سريع", Theme.Blue, Theme.Ink);
             var full = MakeButton("فحص كامل", Theme.Accent, Theme.Ink);
@@ -6972,7 +6930,13 @@ namespace WormKiller
             var reports = MakeButton("التقارير", Theme.Card, Theme.Text);
             var help = MakeButton("المساعدة", Theme.Card, Theme.Text);
 
-            var maintenance = MakeButton("أدوات الصيانة", Theme.Card, Theme.Text);
+            var center = MakeButton("الحماية", Theme.Card, Theme.Accent);
+            center.Click += (_, _) =>
+            {
+                using var dialog = new ProtectionForm(protection, settings);
+                if (dialog.ShowDialog(this) == DialogResult.Retry) StartScan(ScanMode.Safe, false);
+            };
+            var maintenance = MakeButton("الصيانة", Theme.Card, Theme.Text);
             maintenance.Click += (s, e) => { using var dialog = new MaintenanceForm(); dialog.ShowDialog(this); };
             quick.Click += (s, e) => StartScan(ScanMode.Safe, true);
             full.Click += (s, e) => StartScan(ScanMode.Safe, false);
@@ -6986,9 +6950,10 @@ namespace WormKiller
             tips.SetToolTip(full, "يشمل الفحص الكامل بنية الملفات والسكربتات ومجلدات المستخدم.");
             tips.SetToolTip(clean, "معالجة تلقائية للنتائج مرتفعة الخطورة. راجع التأكيد قبل البدء.");
             tips.SetToolTip(quarantine, "عرض الملفات المحجورة واستعادتها.");
+            tips.SetToolTip(center, "الشبكة والحظر وحماية USB والسجل ومقارنة الفحص وقواعد YARA.");
             tips.SetToolTip(reports, "فتح مجلد تقارير TXT وJSON.");
 
-            foreach (var b in new[] { quick, full, clean, quarantine, reports, maintenance, help })
+            foreach (var b in new[] { quick, full, clean, quarantine, center, reports, maintenance, help })
             {
                 b.Dock = DockStyle.Fill;
                 b.Margin = new Padding(5, 0, 5, 0);
@@ -7336,6 +7301,7 @@ namespace WormKiller
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            protection.Start();
             LayoutHeader();
             FitSplit();
 
@@ -7403,11 +7369,16 @@ namespace WormKiller
                          + " للنظام";
             AppendLog("=== " + title + " · " + DateTime.Now.ToString("HH:mm:ss") + " ===");
 
+            bool success = false;
             Task.Run(() =>
             {
                 try
                 {
-                    Program.StartGuiScan(scanMode, fast, scanMode == ScanMode.Aggressive);
+                    bool complete = Program.StartGuiScan(scanMode, fast, scanMode == ScanMode.Aggressive, protection.Rules);
+                    protection.History.Finish(Program.SnapshotFindings(), fast, complete, Program.RuleCoverage);
+                    if (!complete) AppendLog("الفحص غير مكتمل. لم تُحدّث المقارنة.");
+                    else AppendLog(protection.History.Summary);
+                    success = complete;
                 }
                 catch (Exception ex)
                 {
@@ -7415,7 +7386,7 @@ namespace WormKiller
                 }
                 finally
                 {
-                    try { BeginInvoke(new Action(ScanFinished)); } catch { }
+                    try { BeginInvoke(new Action(() => ScanFinished(success))); } catch { }
                 }
             });
         }
@@ -7436,7 +7407,7 @@ namespace WormKiller
             catch { }
         }
 
-        void ScanFinished()
+        void ScanFinished(bool complete)
         {
             scanning = false;
             SetScanButtons(true);
@@ -7455,6 +7426,13 @@ namespace WormKiller
 
             RefreshFindings();
 
+            if (!complete)
+            {
+                stageLabel.Text = "الفحص غير مكتمل";
+                statLabel.Text = "راجع مراحل الفحص في السجل";
+                summaryLabel.Text = $"نتائج جزئية: {all.Count}";
+                return;
+            }
             settings.LastScan = DateTime.Now;
             settings.Save();
         }
@@ -7688,10 +7666,12 @@ namespace WormKiller
                 try
                 {
                     Program.ApplyDecision(f, code);
+                    protection.History.RecordAction(f);
                     ForgetRealtime(f, code);
                 }
                 catch (Exception ex) { AppendLog("! " + ex.Message); }
             }
+            protection.History.Save();
 
             RefreshFindings();
         }
@@ -7758,10 +7738,12 @@ namespace WormKiller
                 try
                 {
                     Program.ApplyDecision(f, code);
+                    protection.History.RecordAction(f);
                     ForgetRealtime(f, code);
                 }
                 catch (Exception ex) { AppendLog("! " + ex.Message); }
             }
+            protection.History.Save();
             RefreshFindings();
         }
 
@@ -8049,6 +8031,7 @@ namespace WormKiller
             UpdateScheduleChecks();
             UpdateTrayText();
 
+            protection.Configure(settings.Realtime, settings.ScanUsb);
             if (settings.Realtime) StartGuard();
             else StopGuard();
 
@@ -8167,6 +8150,7 @@ namespace WormKiller
             // Таблица находок общая и потокобезопасная: добавляем сразу,
             // даже если окно ещё не создано (тихий запуск в трей).
             if (!Program.AddRealtimeFinding(finding)) return;
+            protection.History.Log("حماية فورية", finding.Target, string.Join(" • ", finding.Reasons.Take(3)));
 
             bool actionable = finding.HasVerdict
                 ? finding.Verdict >= FileVerdict.Suspicious
@@ -8181,6 +8165,7 @@ namespace WormKiller
 
                 if (done)
                 {
+                    protection.History.RecordAction(finding);
                     Program.ClearRealtimeKey(finding);
                     guard?.Forget(finding);
                     Program.GuardLog("المعالجة التلقائية: " + finding.FilePath
@@ -8492,6 +8477,7 @@ namespace WormKiller
                                 else Program.GuardQuarantine(f);
                             }
 
+                            protection.History.RecordAction(f);
                             if (Program.AddRealtimeFinding(f)) added++;
                         }
 
@@ -8569,13 +8555,13 @@ namespace WormKiller
                     return;
                 }
 
-                try { Clipboard.SetText(hash); } catch { }
-
+                if (MessageBox.Show(this, "فتح تقرير VirusTotal في المتصفح وإرسال بصمة SHA256 فقط؟",
+                    "VirusTotal", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 Process.Start(new ProcessStartInfo(
                     "https://www.virustotal.com/gui/file/" + hash)
                 { UseShellExecute = true });
 
-                AppendLog("VirusTotal: SHA256 " + hash + " نُسخ إلى الحافظة.");
+                AppendLog("فُتح تقرير VirusTotal للبصمة " + hash);
             }
             catch (Exception ex) { AppendLog("! " + ex.Message); }
         }
@@ -9243,7 +9229,7 @@ namespace WormKiller
                 var terms = new RichTextBox { ReadOnly = true, Dock = DockStyle.Fill, DetectUrls = false,
                     BackColor = Theme.Panel, ForeColor = Theme.Text, RightToLeft = RightToLeft.No };
                 var sections = new List<string>();
-                foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions" })
+                foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions", "Notices.YaraX", "Notices.YaraXSharp" })
                 {
                     using var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream(resource));
                     sections.Add(reader.ReadToEnd().TrimEnd());

@@ -37,6 +37,7 @@ namespace WormKiller
                     try
                     {
                         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                        InspectRules(path);
                         var report = ThreatAnalyzer.AnalyzeFile(path, true);
                         Interlocked.Increment(ref examined);
                         if (report.WorthReporting)

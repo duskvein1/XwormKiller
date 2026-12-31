@@ -37,11 +37,22 @@ internal static class Checks
             Check(!Program.IsOwnAppFile(Path.Combine(root, "XwormKiller.exe")), "A matching filename alone grants no exemption");
             Check(!Program.EnumerateFilesSafe(root, 8, () => true).Any(), "An expired sweep stops before enumeration");
             Check(Program.EditionPublisher == "Po7", "The Arabic edition displays its compiled publisher");
-            foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions" })
+            foreach (string resource in new[] { "Notices.Edition", "Notices.Base", "Notices.Additions", "Notices.YaraX", "Notices.YaraXSharp" })
             {
                 using var notice = typeof(Program).Assembly.GetManifestResourceStream(resource);
                 Check(notice != null && notice.Length > 0, "Bundled licensing notice: " + resource);
             }
+            using var monitor = new ProtectionMonitor(root);
+            using var center = new ProtectionForm(monitor, new GuardSettings { Realtime = false });
+            Check(center.RightToLeftLayout && center.Text.Contains("الحماية"), "Protection center initializes without enabling monitoring");
+            var ports = TcpTable.Read();
+            Check(ports.All(c => c.Protocol == "TCP" && c.LocalPort is >= 0 and <= 65535), "Read native TCP table without changing network settings");
+            var first = new Finding { Kind = FindingKind.Process, ImagePath = other, Pid = 10, Target = "app (10)" };
+            monitor.History.Finish(new[] { first }, false, true);
+            first.Pid = 25;
+            first.Target = "app (25)";
+            monitor.History.Finish(new[] { first }, false, true);
+            Check(monitor.History.Changes.Single().State == "متكرر", "Process comparison ignores changing IDs");
             using var help = new HelpDialog();
             using var maintenance = new MaintenanceForm();
             Check(help.RightToLeftLayout && maintenance.RightToLeftLayout &&

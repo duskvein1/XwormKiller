@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: Test detection, firewall plans and YARA with harmless fixtures
+        run: dotnet run --project tests/Protection/Protection.csproj -c Release
       - name: Run checks on temporary fixtures
         run: dotnet run --project tests/Checks/Checks.csproj -c Release -- "$env:RUNNER_TEMP/xwormkiller-ar.png"
       - name: Publish Windows x64

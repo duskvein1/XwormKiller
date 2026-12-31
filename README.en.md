@@ -29,11 +29,23 @@ The Windows interface showing a pending decision. The test assigned a score to a
 | Network and system settings | Local TCP listeners, connection owners, Defender exclusions, browser policies, hosts entries and COM overrides |
 | Ongoing protection | Real-time monitoring, file and folder inspection, trusted paths, scheduled scans, text and JSON reports, quarantine and restore |
 
+## Protection center (4.8.0)
+
+Open **الحماية** in the Windows GUI. Background checks run while the GUI or tray is active with real-time protection enabled. Service-only mode does not run the center.
+
+- The network view samples established public IPv4/IPv6 TCP connections about every five seconds, with owner and path when available. Alerts correlate process evidence, monitored ports and recent capture activity. Short connections may be missed. The process tree is a refreshable WMI snapshot.
+- **الحظر** blocks TCP or UDP ports 1–65535, inbound (local port), outbound (destination port), or both, for all programs. Select a connection to block all outbound traffic for its executable path. Rules persist until removed. Select rules in the block list to undo. Windows Firewall policy determines enforcement.
+- Activity includes Defender events 5001, 5010, 5012 and 5013, changes to eight system files relative to a session baseline, and read-only removable drive checks. The camera and microphone page reads the current user's Windows ConsentStore timestamps, which can be incomplete or stale. It does not capture media.
+- USB scanning is on by default with real-time protection. Toggle it in **سجل النشاط**. Only volumes reported as removable are covered, including those mounted at startup. Discovery stops after 90 seconds, 2,000 scanned files or 20,000 visited files. Depth is limited to eight and supported files to 32 MiB each.
+- Comparisons keep quick and full scans separate. Run a full scan after cleanup or reboot to check for recurring indicators and files at treated paths. Absence of a finding does not guarantee safety. The latest comparison, 500 activity entries, and up to 200 follow-ups for 30 days are stored under `%LOCALAPPDATA%\XwormKiller\activity.json`. This may include personal paths and remote addresses.
+- **فحص ملف** runs local YARA-X rules on a selected file. Rules also apply to eligible files in full GUI scans and removable media checks, up to 32 MiB per file. Matches alone never trigger remediation. Use the update button to replace extra rules with trusted UTF-8 .yar or .yara source up to 1 MiB. Compare its SHA256 with the publisher before confirming. Includes are disabled. Invalid updates retain the prior rules. Reset removes the extra rules.
+- External lookups require confirmation. VirusTotal receives the file SHA256 and your session-only API key. No file upload occurs. The browser report remains accessible without a key. IP geolocation sends the selected public address to ipwho.is. Results are approximate. Provider terms and quotas apply.
+
 ## Maintenance
 
-Open **أدوات الصيانة**. Preview filters temporary, cache and Prefetch folders by filename. Files start unchecked. Deletion requires confirmation and verifies the file identity against the preview. The Recycle Bin opens separately in Explorer for individual review.
+Open **الصيانة**. Preview filters temporary, cache and Prefetch folders by filename. Files start unchecked. Deletion requires confirmation and verifies the file identity against the preview. The Recycle Bin opens separately in Explorer for individual review.
 
-The port view shows local TCP listeners matching the monitored list. Legitimate software also uses these ports. The firewall controls can add a pair of Windows Firewall rules for one port, covering the inbound local port and outbound remote port. Undo removes the rules owned by this edition.
+The port view lists local TCP listeners and offers the same port controls as the protection center.
 
 ## Background operation
 
@@ -44,6 +56,7 @@ The tray menu contains the real-time guard, scan schedule and trusted-path setti
 Use the .NET 8 SDK on Windows. The checks exercise the RTL dialogs, safe scan and cleanup with harmless temporary fixtures.
 
 ```powershell
+dotnet run --project tests/Protection/Protection.csproj -c Release
 dotnet run --project tests/Checks/Checks.csproj -c Release
 dotnet publish XwormKiller.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o dist
 ```

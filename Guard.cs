@@ -35,6 +35,7 @@ namespace WormKiller
     internal sealed class GuardSettings
     {
         public bool Realtime { get; set; } = true;
+        public bool ScanUsb { get; set; } = true;
         public bool AutoQuarantine { get; set; }
         public bool ScanOnStart { get; set; } = true;
         public bool AutoStart { get; set; }
@@ -677,6 +678,7 @@ namespace WormKiller
                         Reasons = rep.Reasons,
                         Pid = pid,
                         ProcessName = proc.ProcessName,
+                        ImagePath = path,
                         ActionNote = "عملية جديدة"
                     });
                 }
@@ -685,7 +687,7 @@ namespace WormKiller
             }
 
             // Сбрасываем завершившиеся PID, иначе их номера не проверятся снова.
-            if (seenPids.Count > 3000) seenPids.IntersectWith(alive);
+            seenPids.IntersectWith(alive);
         }
 
         static bool IsWatchedLocation(string path)

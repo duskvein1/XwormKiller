@@ -9,9 +9,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>4.7.1</Version>
-    <AssemblyVersion>4.7.1.0</AssemblyVersion>
-    <FileVersion>4.7.1.0</FileVersion>
+    <Version>4.8.0</Version>
+    <AssemblyVersion>4.8.0.0</AssemblyVersion>
+    <FileVersion>4.8.0.0</FileVersion>
     <Authors>Po7</Authors>
     <Company>Po7</Company>
     <Copyright>Copyright © 2026 Po7 (Arabic edition contributions)</Copyright>
@@ -28,10 +28,13 @@
     <Compile Remove="tests/**/*.cs" />
     <InternalsVisibleTo Include="XwormKiller.Checks" />
     <PackageReference Include="System.Management" Version="8.0.0" />
+    <PackageReference Include="YaraXSharp" Version="1.1.1.190" />
   </ItemGroup>
   <ItemGroup>
     <!-- Иконка окна и трея грузится из ресурса, чтобы работала и при
          запуске через "dotnet XwormKiller.dll". -->
+    <EmbeddedResource Include="licenses/Yara-X.txt" LogicalName="Notices.YaraX" />
+    <EmbeddedResource Include="licenses/YaraXSharp.txt" LogicalName="Notices.YaraXSharp" />
     <EmbeddedResource Include="LICENSE" LogicalName="Notices.Edition" />
     <EmbeddedResource Include="licenses/Manyl123-MIT.txt" LogicalName="Notices.Base" />
     <EmbeddedResource Include="licenses/slenderhold-Boost.txt" LogicalName="Notices.Additions" />
